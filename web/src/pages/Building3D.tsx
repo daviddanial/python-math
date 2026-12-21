@@ -6,6 +6,7 @@ import { daysLabel, etb } from '../lib/format';
 import type { Floor, Tenant } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
 import { Building, LOOKS, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Look, type Pick } from '../three/Building';
+import { SiteLayer } from '../three/Building';
 import { MapEditor, rectFrom, type DrawHow, type MapData, type Tool, type UnitRow } from './MapEditor';
 import { BarFallback, Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
 import { BillPayment, CollectRent } from './Payments';
@@ -64,6 +65,14 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [drawFloor, setDrawFloor] = useState('');
   const [modelUnits, setModelUnits] = useState<string[]>([]);
+  const [siteUrl, setSiteUrl] = useState<string | null>(null);
+  const [showSite, setShowSite] = useState(true);
+  useEffect(() => { // Sculta site model (roads, kerbs, islands, neighbours), if published next to the building model
+    const u = model.data?.url; if (!u) return;
+    const su = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_site.glb');
+    if (su === u) return;
+    fetch(su, { method: 'HEAD' }).then((r) => { if (r.ok) setSiteUrl(su); }).catch(() => {});
+  }, [model.data?.url]);
   const [snap, setSnap] = useState(0.5);                       // corners snap to this many metres (0 = off)
   const [drawHow, setDrawHow] = useState<DrawHow>('corners');  // click corners, or one corner + typed width × depth
   const [size, setSize] = useState({ w: 3, d: 4 });
@@ -164,6 +173,8 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
       <div className="toolbar">
         <h2>{title}</h2>
         <label className="check"><input type="checkbox" checked={hideShell} onChange={(e) => setHideShell(e.target.checked, true)} /> Hide facade</label>
+        {siteUrl && <label className="check"><input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Site</label>}
+        {siteUrl && showSite && <span className="muted" style={{ fontSize: 11 }}>Map © OpenStreetMap contributors (ODbL)</span>}
         {canEdit && <button className={editing ? 'active' : 'secondary'} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); }}>
           {editing ? 'Done editing' : 'Edit 3D map'}</button>}
         {(geometrySource === 'rough' || model.data?.geometrySource === 'rough') && (
@@ -193,6 +204,9 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                     onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
                 </Bounds>
               </Suspense>
+              {siteUrl && showSite && (
+                <Suspense fallback={null}><SiteLayer url={siteUrl} /></Suspense>
+              )}
               <OrbitControls makeDefault />
             </Canvas></ModelBoundary>
           )}

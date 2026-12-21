@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { etb } from '../lib/format';
 import { useLoad } from '../lib/useLoad';
@@ -21,6 +21,22 @@ export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: {
   const s = d?.units.byStatus ?? {};
   const occupied = (s.occupied ?? 0) + (s.rent_due_soon ?? 0) + (s.rent_overdue ?? 0) + (s.contract_expired ?? 0);
   const [focus, setFocus] = useState<string | null>(null); // floor chosen in the list → the 3D shows up to that floor
+  // Phone + desktop: the floors side card hides (toggle, swipe left, or automatically 10 s after load) so the 3D gets the space.
+  // Once the user shows/hides it themselves, auto-hide stays off (remembered in this browser).
+  const AUTO_KEY = 'destabet.floorsAutoHide';
+  const [floorsOpen, setFloorsOpen] = useState(true);
+  const autoHide = useRef(localStorage.getItem(AUTO_KEY) !== 'off');
+  const touchX = useRef<number | null>(null);
+  const floorsManual = (open: boolean) => {
+    autoHide.current = false;
+    try { localStorage.setItem(AUTO_KEY, 'off'); } catch { /* private mode */ }
+    setFloorsOpen(open);
+  };
+  useEffect(() => {
+    if (!autoHide.current) return;
+    const t = setTimeout(() => { if (autoHide.current) setFloorsOpen(false); }, 10_000);
+    return () => clearTimeout(t);
+  }, []);
   return (
     <section>
       <ErrorBox error={error} />
@@ -34,11 +50,16 @@ export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: {
           <div className="kpi"><b>{d.parking.onSite}{d.parking.capacity !== null ? ` / ${d.parking.capacity}` : ''}</b><span>cars parked · {d.parking.customers} customers · {d.parking.visitors} visitors</span></div>
         </div>
       )}
-      <div className="dash-body">
+      <div className={`dash-body${floorsOpen ? '' : ' collapsed'}`}>
         {/* option C: floors with bars beside the 3D; tap a floor to cut the building there */}
-        <aside className="dash-side">
+        <aside className={`dash-side${floorsOpen ? '' : ' collapsed'}`}
+          onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
+          onTouchEnd={(e) => {
+            if (touchX.current !== null && touchX.current - e.changedTouches[0].clientX > 45) floorsManual(false);
+            touchX.current = null;
+          }}>
           <div className="card floor-list">
-            <h3 style={{ marginTop: 0 }}>Floors</h3>
+            <h3 style={{ marginTop: 0 }}>Floors <button type="button" className="link floors-hide" aria-label="Hide floors" onClick={() => floorsManual(false)}>Hide ✕</button></h3>
             <button className={`floor-row ${focus === null ? 'on' : ''}`} onClick={() => setFocus(null)}><b>Whole building</b><span className="muted">{d?.units.total ?? 0} units</span></button>
             {[...(d?.floors ?? [])].reverse().map((f) => (
               <button key={f.floorKey} className={`floor-row ${focus === f.floorKey ? 'on' : ''}`} onClick={() => setFocus(focus === f.floorKey ? null : f.floorKey)}
@@ -66,6 +87,7 @@ export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: {
           {d && d.latePayers.length > 0 && <button className="link" onClick={onOpenTenants}>Open the full list →</button>}
           </div>
         </aside>
+        {!floorsOpen && <button type="button" className="floors-show" onClick={() => floorsManual(true)}>▤ Show floors</button>}
         <Suspense fallback={<BarFallback />}><Building3D title="Dashboard" canEdit={canEdit} editUnit={editUnit} focusFloor={focus} onFloorChange={setFocus} /></Suspense>
       </div>
     </section>

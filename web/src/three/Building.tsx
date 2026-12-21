@@ -413,3 +413,12 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     </>
   );
 }
+
+/** Ground context around the building (site.glb built with Sculta from OpenStreetMap): roads, kerbs, islands, neighbours. */
+export function SiteLayer({ url }: { url: string }) {
+  const { scene } = useGLTF(url);
+  useMemo(() => {
+    scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.raycast = () => {}; });
+  }, [scene]);
+  return <primitive object={scene} />;
+}
