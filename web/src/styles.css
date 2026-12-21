@@ -677,3 +677,8 @@ html:is([data-tags="dash"], [data-tags="dot"], [data-tags="solid"]) :is(.badge, 
 .floor-list h3 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .floors-hide { font-size: 12px; font-weight: 500; }
 .floors-show { display: inline-flex; align-items: center; gap: 6px; justify-content: center; width: 100%; background: var(--primary-soft, #e7ebf2); color: inherit; border: 1px solid var(--primary-line, #dde2ea); border-radius: 8px; padding: 8px 12px; margin: 0 0 8px; }
+
+/* login split: the glass card sits on light blue, so use dark text (v7 .login.glass is white-on-photo) */
+.login-split .login.glass { color: #1d2939; }
+.login-split .login.glass h2 { color: #1d2939; }
+.login-split .login.glass label, .login-split .login.glass .field > span { color: #475467; }
