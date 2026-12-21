@@ -53,7 +53,7 @@ podium:
     glass_top: {v: 3.05, src: PHOTO, note: "glass runs almost to the gallery ceiling"}
     frame_width: {v: 0.06, src: PHOTO, note: "thin dark aluminium frames"}
     sign_height: {v: 0.5, src: PHOTO, note: "separate sign boards over the glass, all different widths (photo 3)"}
-    display_depth: {v: 0.9, src: ASSUMED}
+    display_depth: {v: 3.2, src: ASSUMED, note: "shop room depth: 0.9 was a display box; deepened 2026-12-21 for interior views"}
 
 tower:
   floors: {v: ["5", "6", "7", "8", "9", "10"], src: PHOTO}

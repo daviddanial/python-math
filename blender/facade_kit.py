@@ -545,6 +545,10 @@ def main():
                         O, U, N, L = chord(Sh, c0, c1)
                         sz0 = top_z + (ftf - top_z - sign_h) / 2
                         sg.box(O, U, N, 0, L, 0.02, 0.08, sz0, sz0 + sign_h, mat["sign"][(nshop + len(k)) % 3])
+                if depth > 1.2:      # shop room side walls (only when the interior is deep)
+                    for s_ in (s0, s1):
+                        p_, t_ = point_at(Sh, s_)
+                        g.box(p_, t_, (t_[1], -t_[0]), -0.05, 0.05, -depth + 0.02, -0.1, st, top_z, mat["interior"])
                 props = dict(TAG, kind="shopfront", floor_key=k, shop_id=name, unit_number=str(un or ""),
                              clickable=bool(un), face=side)
                 ob = g.build(name, flr[k], C_SH, props)
@@ -661,7 +665,7 @@ def main():
             if length(path) < 0.5:
                 continue
             nrm = miter_normals(path)
-            gb.strip_v(path, nrm, -0.6, seg["z0"], seg["z1"], mat["interior"], inward=False)   # what is seen through the glass
+            gb.strip_v(path, nrm, -3.0, seg["z0"], seg["z1"], mat["interior"], inward=False)   # what is seen through the glass
             for k in seg_floors:
                 e = elev[k]
                 z_band0 = 0.0 if k == "ground" else e + st - edge_h
