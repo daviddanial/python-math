@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, getToken } from '../lib/api';
+import { applyLook, BUTTON_STYLES, DENSITIES, sameLook, savedLook, TAG_STYLES, THEMES, type Look } from '../lib/look';
 import { etb } from '../lib/format';
 import type { Branding, ParkingTariff } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
@@ -17,13 +18,87 @@ async function toJpegBase64(file: File, max = 1920): Promise<string> {
 export function Settings() {
   return (
     <section>
-      <div className="toolbar"><h2>Settings</h2><span className="muted">What future tenants see, parking rules and SMS reminders</span></div>
+      <div className="toolbar"><h2>Settings</h2><span className="muted">Look, what future tenants see, parking rules and SMS reminders</span></div>
+      <LookCard />
       <LoginPhotos />
       <Profile />
       <QrCodes />
       <ParkingRules />
       <SmsReminders />
     </section>
+  );
+}
+
+/** Colours from the building + button style, for everyone. Click to preview; Save keeps it. */
+function LookCard() {
+  const [look, setLook] = useState<Look>(savedLook());
+  const [stored, setStored] = useState<Look>(savedLook());
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => () => applyLook(savedLook()), []);    // leaving without saving: back to the saved look
+  const pick = (l: Look) => { setLook(l); applyLook(l, false); setMsg(null); };
+  const changed = !sameLook(look, stored);
+  async function save() {
+    try {
+      await api('/settings/look', { method: 'PUT', body: look });
+      applyLook(look); setStored(look); setErr(null); setMsg('Saved. Everyone sees this look from their next page load.');
+    } catch (e) { setErr((e as Error).message); }
+  }
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Look — colours, buttons, tags and tables</h3>
+      <p className="muted" style={{ marginTop: 0 }}>Colours are taken from the building: teal glass, white aluminium frames, the copper soffit, the dark slab edges and the green band.</p>
+      <div className="look-grid">
+        {THEMES.map((t) => (
+          <button key={t.key} className={`look-card ${look.theme === t.key ? 'on' : ''}`} aria-pressed={look.theme === t.key} onClick={() => pick({ ...look, theme: t.key })}>
+            <div className="sw">{t.swatch.map((c) => <i key={c} style={{ background: c }} />)}</div>
+            <div className="t"><b>{t.name}</b><small>{t.note}</small></div>
+          </button>
+        ))}
+      </div>
+      <h4 style={{ margin: '14px 0 0' }}>Buttons</h4>
+      <div className="segmented" role="radiogroup" aria-label="Button style">
+        {BUTTON_STYLES.map((b) => <button key={b.key} role="radio" aria-checked={look.buttonStyle === b.key} className={look.buttonStyle === b.key ? 'on' : ''}
+          title={b.note} onClick={() => pick({ ...look, buttonStyle: b.key })}>{b.name}</button>)}
+      </div>
+      <small className="muted"> {BUTTON_STYLES.find((b) => b.key === look.buttonStyle)?.note}</small>
+      <h4 style={{ margin: '14px 0 0' }}>Status tags</h4>
+      <div className="segmented" role="radiogroup" aria-label="Status tags">
+        {TAG_STYLES.map((b) => <button key={b.key} role="radio" aria-checked={look.tagStyle === b.key} className={look.tagStyle === b.key ? 'on' : ''}
+          title={b.note} onClick={() => pick({ ...look, tagStyle: b.key })}>{b.name}</button>)}
+      </div>
+      <small className="muted"> {TAG_STYLES.find((b) => b.key === look.tagStyle)?.note}</small>
+      <h4 style={{ margin: '14px 0 0' }}>Tables</h4>
+      <div className="segmented" role="radiogroup" aria-label="Table density">
+        {DENSITIES.map((b) => <button key={b.key} role="radio" aria-checked={look.density === b.key} className={look.density === b.key ? 'on' : ''}
+          title={b.note} onClick={() => pick({ ...look, density: b.key })}>{b.name}</button>)}
+      </div>
+      <small className="muted"> {DENSITIES.find((b) => b.key === look.density)?.note}</small>
+      <div className="look-preview">
+        <span className="grow"><b>Selam Bekele</b> <span className="unit-pill">401</span>
+          <span className="chips"><span className="mini">2 docs</span><span className="mini">AA-3-C777</span></span></span>
+        <span className="tag ok">paid</span><span className="tag bad">3 days late</span>
+        <span className="actions-demo" style={{ display: 'inline-flex', gap: 6 }}>
+          <button className="cta">Rent</button>
+          <span className="row" style={{ display: 'inline-flex', gap: 6 }}><button>Bill</button><button>Details</button></span>
+        </span>
+      </div>
+      <table className="look-table" aria-label="Preview of a table">
+        <thead><tr><th>Tenant</th><th>Unit</th><th>Rent</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr><td>Selam Bekele</td><td>401</td><td>ETB 18,400</td><td><span className="badge b-paid">paid</span></td></tr>
+          <tr><td>Hana Tesfaye</td><td>G-12</td><td>ETB 22,000</td><td><span className="badge b-rent_due_soon">due soon</span></td></tr>
+          <tr><td>Dawit Alemu</td><td>205</td><td>ETB 15,750</td><td><span className="badge b-rent_overdue">overdue</span> <span className="flag flag-overdue lv2">⚑ Late 12 d</span></td></tr>
+          <tr><td>Office 5-03</td><td>5-03</td><td>ETB 31,000</td><td><span className="badge b-free">free</span></td></tr>
+        </tbody>
+      </table>
+      {msg && <p className="ok-line">{msg}</p>}
+      <ErrorBox error={err} />
+      <div className="row">
+        <button className="secondary" disabled={!changed} onClick={() => { pick(stored); }}>Undo</button>
+        <button className="cta" disabled={!changed} onClick={save}>Save for everyone</button>
+      </div>
+    </div>
   );
 }
 
@@ -71,14 +146,16 @@ function LoginPhotos() {
 }
 
 function Profile() {
-  const p = useLoad(() => api<{ tagline: string | null; contactPhone: string | null; contactNote: string | null }>('/settings/profile'), []);
-  const [f, setF] = useState<{ tagline: string; contactPhone: string; contactNote: string } | null>(null);
+  const p = useLoad(() => api<{ tagline: string | null; contactPhone: string | null; contactNote: string | null; loginShow3d?: boolean; visitorShowRent?: boolean }>('/settings/profile'), []);
+  const [f, setF] = useState<{ tagline: string; contactPhone: string; contactNote: string; loginShow3d: boolean; visitorShowRent: boolean } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const v = f ?? { tagline: p.data?.tagline ?? '', contactPhone: p.data?.contactPhone ?? '', contactNote: p.data?.contactNote ?? '' };
+  const v = f ?? { tagline: p.data?.tagline ?? '', contactPhone: p.data?.contactPhone ?? '', contactNote: p.data?.contactNote ?? '',
+    loginShow3d: p.data?.loginShow3d ?? true, visitorShowRent: p.data?.visitorShowRent ?? false };
   async function save() {
     try {
-      await api('/settings/profile', { method: 'PUT', body: { tagline: v.tagline || null, contactPhone: v.contactPhone || null, contactNote: v.contactNote || null } });
+      await api('/settings/profile', { method: 'PUT', body: { tagline: v.tagline || null, contactPhone: v.contactPhone || null, contactNote: v.contactNote || null,
+        loginShow3d: v.loginShow3d, visitorShowRent: v.visitorShowRent } });
       setErr(null); setMsg('Saved');
     } catch (e) { setErr((e as Error).message); setMsg(null); }
   }
@@ -90,6 +167,8 @@ function Profile() {
         <Field label="Leasing phone" hint="09XXXXXXXX or +2519XXXXXXXX"><input value={v.contactPhone} onChange={(e) => setF({ ...v, contactPhone: e.target.value })} /></Field>
         <Field label="Where / when"><input value={v.contactNote} maxLength={300} placeholder="Leasing office, ground floor, Mon–Sat 8:30–17:30" onChange={(e) => setF({ ...v, contactNote: e.target.value })} /></Field>
       </div>
+      <label className="check"><input type="checkbox" checked={v.loginShow3d} onChange={(e) => setF({ ...v, loginShow3d: e.target.checked })} /> Show the 3D building as one of the login page slides</label>
+      <label className="check"><input type="checkbox" checked={v.visitorShowRent} onChange={(e) => setF({ ...v, visitorShowRent: e.target.checked })} /> Show rent prices on the QR page (off = "Call for price")</label>
       <ErrorBox error={err ?? p.error} />
       <div className="row"><button onClick={save}>Save</button>{msg && <span className="muted">{msg}</span>}</div>
     </div>
@@ -194,9 +273,10 @@ function ParkingRules() {
 }
 
 interface SmsCfg {
-  enabled: boolean; daysBefore: number; sendHour: number; overdueEvery: number;
+  enabled: boolean; daysBefore: number; sendHour: number; overdueEvery: number; warnRepeat: boolean;
   tplBefore: string; tplDue: string; tplOverdue: string; tplRepeat: string;
   gateway?: { provider: string; ready: boolean; sender: string | null }; placeholders?: string[];
+  defaults?: Pick<SmsCfg, 'tplBefore' | 'tplDue' | 'tplOverdue' | 'tplRepeat'>;
 }
 interface SmsMsg { id: number; kind: string; phone: string; body: string; status: string; error: string | null; createdAt: string; tenantName: string | null }
 
@@ -227,7 +307,7 @@ function SmsReminders() {
     void label;
   };
   const save = () => run('save', async () => {
-    const { gateway, placeholders, ...body } = v; void gateway; void placeholders;
+    const { gateway, placeholders, defaults, ...body } = v; void gateway; void placeholders; void defaults;
     await api('/sms/settings', { method: 'PUT', body }); c.reload(); setF(null); return 'Saved';
   });
   async function exportCsv() {
@@ -246,18 +326,19 @@ function SmsReminders() {
     <div className="card">
       <h3 style={{ marginTop: 0 }}>SMS reminders</h3>
       <p className="muted">Each day at the hour below: a reminder before the rent due date, one on the due date, then every few days while it is not paid.
-        Tenants who paid late {'2'}+ times in a year get the warning instead of the friendly reminder.</p>
+        Messages are in Amharic and English. Everyone gets the same friendly reminder, unless you turn on the warning for repeat late payers.</p>
       <p className={g?.ready ? 'ok-line' : 'warn-line'}>
         {g?.ready ? <>Sending through <b>{g.provider}</b>{g.sender ? <> as <b>{g.sender}</b></> : null}.</>
           : <>No SMS gateway is connected: messages wait in the list below. Use <b>Download CSV</b> and upload it to Ethio Telecom group SMS, or set a gateway on the server (see docs/SMS.md).</>}
       </p>
       <label className="check"><input type="checkbox" checked={v.enabled} onChange={(e) => set('enabled', e.target.checked)} /> Send reminders every day</label>
+      <label className="check"><input type="checkbox" checked={v.warnRepeat ?? false} onChange={(e) => set('warnRepeat', e.target.checked)} /> Send a firmer warning (instead of the reminder) to tenants who paid late 2+ times in 12 months</label>
       <div className="row">
         <Field label="Days before the due date"><input type="number" min="1" max="30" value={v.daysBefore} onChange={(e) => set('daysBefore', Number(e.target.value))} /></Field>
         <Field label="Hour to send (Addis Ababa)"><input type="number" min="6" max="20" value={v.sendHour} onChange={(e) => set('sendHour', Number(e.target.value))} /></Field>
         <Field label="Repeat while unpaid, every … days"><input type="number" min="1" max="30" value={v.overdueEvery} onChange={(e) => set('overdueEvery', Number(e.target.value))} /></Field>
       </div>
-      {TPL.map(([k, label]) => {
+      {TPL.filter(([k]) => k !== 'tplRepeat' || v.warnRepeat).map(([k, label]) => {
         const t = String(v[k]); const p = smsParts(t);
         return (
           <Field key={k} label={label} hint={`${t.length} characters · about ${p.parts} SMS${p.unicode ? ' (Amharic: 70 characters per SMS)' : ''} before the names and numbers are filled in`}>
@@ -265,7 +346,8 @@ function SmsReminders() {
           </Field>
         );
       })}
-      <p className="muted">You can use {(c.data?.placeholders ?? []).join(' ')} — {'{due}'} shows the date in both calendars, {'{late}'} how many times they paid late.</p>
+      <p className="muted">You can use {(c.data?.placeholders ?? []).join(' ')} — {'{due_et}'} is the Ethiopian date (for the Amharic part), {'{due_gc}'} the Gregorian date, {'{due}'} both; {'{late}'} how many times they paid late.
+        {c.data?.defaults && <> <button className="link" onClick={() => setF({ ...v, ...c.data!.defaults! })}>Use the default Amharic + English texts</button></>}</p>
       <ErrorBox error={err} />
       <div className="row">
         <button onClick={save}>Save</button>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, qs } from '../lib/api';
 import { daysLabel, etb, ethLabel } from '../lib/format';
-import { PAYMENT_METHODS, type Lease, type Tenant } from '../lib/types';
+import { BILL_TYPES, PAYMENT_METHODS, type Lease, type Tenant } from '../lib/types';
 import { DateInput, ErrorBox, Field, Modal } from '../ui';
 
 interface Quote {
@@ -93,17 +93,29 @@ export function CollectRent({ tenant, onClose, onSaved }: { tenant: Tenant; onCl
   );
 }
 
-/** Add Tenant Payments (/app/tenant-bill-add?tenantId=…) */
+interface BillQuote { type: string; monthly: number | null; note: string | null; paidThrough: string | null; from: string; to: string; months: number; days: number;
+  paidDays: number; amountDue: number | null; leaseEnd: string; exceedsLease: boolean }
+
+/** Add Tenant Payments (/app/tenant-bill-add?tenantId=…): the amount comes from the monthly bills set when renting started. */
 export function BillPayment({ tenant, onClose, onSaved }: { tenant: Tenant; onClose: () => void; onSaved: () => void }) {
   const { lease, picker } = useLeasePicker(tenant);
-  const [billType, setBillType] = useState('service');
+  const [billType, setBillType] = useState(() => lease?.bills[0]?.type ?? 'service');
+  const [months, setMonths] = useState(1);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [q, setQ] = useState<BillQuote | null>(null);
   const [amountPaid, setAmountPaid] = useState('');
   const [meta, setMeta] = useState(emptyMeta());
   const [err, setErr] = useState<string | null>(null);
   const [key] = useState(() => crypto.randomUUID());
   const paidDays = from && to && to >= from ? Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 : 0;
+
+  useEffect(() => {
+    if (!lease) return;
+    api<BillQuote>(`/leases/${lease.leaseId}/bill-quote${qs({ type: billType, months })}`)
+      .then((x) => { setQ(x); setFrom(x.from); setTo(x.to); setAmountPaid(x.amountDue === null ? '' : String(x.amountDue)); setErr(null); })
+      .catch((e) => setErr(e.message));
+  }, [lease?.leaseId, billType, months]);
 
   async function save() {
     if (!lease) return;
@@ -114,19 +126,34 @@ export function BillPayment({ tenant, onClose, onSaved }: { tenant: Tenant; onCl
     } catch (e) { setErr((e as Error).message); }
   }
   if (!lease) return <Modal title="Add Tenant Payments" onClose={onClose}><p>This tenant has no active lease.</p></Modal>;
+  const label = (t: string) => BILL_TYPES.find((b) => b.key === t)?.label ?? t;
   return (
-    <Modal title={`Add Tenant Payments — ${tenant.fullName} (${tenant.phone})`} onClose={onClose}>
+    <Modal title={`Bill payment — ${tenant.fullName} (${tenant.phone})`} onClose={onClose}>
       {picker}
-      <p className="muted">Bill amount: {lease.billAmount === null ? 'not set (set it under "Bill Amount")' : etb(lease.billAmount)} · bill {daysLabel(lease.billDays, 'No bill date')}</p>
-      <Field label="Bill type"><select value={billType} onChange={(e) => setBillType(e.target.value)}>
-        <option value="service">Service</option><option value="water">Water</option><option value="electricity">Electricity</option><option value="other">Other</option>
-      </select></Field>
+      <div className="row">
+        <Field label="Bill"><select value={billType} onChange={(e) => setBillType(e.target.value as typeof billType)}>
+          {BILL_TYPES.map((b) => {
+            const line = lease.bills.find((x) => x.type === b.key);
+            return <option key={b.key} value={b.key}>{b.label}{line ? ` — ${etb(line.monthly)}/month` : ' — no amount set'}</option>;
+          })}
+        </select></Field>
+        <Field label="Months"><input type="number" min={1} max={24} value={months} onChange={(e) => setMonths(Math.max(1, Number(e.target.value)))} /></Field>
+      </div>
+      {q && (
+        <div className="quote">
+          {q.monthly === null
+            ? <div className="warn">No monthly amount for {label(q.type)} was set when renting started — type the amount, or set it under ⋯ → Bill amounts.</div>
+            : <div>{label(q.type)}: <b>{etb(q.monthly)}</b> per month{q.note ? ` (${q.note})` : ''} · paid up to {q.paidThrough ? `${q.paidThrough} · ${ethLabel(q.paidThrough)}` : 'nothing yet'}</div>}
+          <div>{q.months} month(s){q.days ? ` + ${q.days} day(s)` : ''} · due <b>{q.amountDue === null ? '—' : etb(q.amountDue)}</b></div>
+          {q.exceedsLease && <div className="error">Lease ends {q.leaseEnd}. Renew the lease before collecting for later dates.</div>}
+        </div>
+      )}
       <div className="row"><DateInput label="Start Date*" value={from} onChange={setFrom} required /><DateInput label="End Date*" value={to} onChange={setTo} required /></div>
       <p>Paid Days: <b>{paidDays}</b></p>
       <Field label="Amount Paid*"><input type="number" step="0.01" value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} /></Field>
       <PaymentMeta v={meta} set={setMeta} />
       <ErrorBox error={err} />
-      <button onClick={save} disabled={!from || !to || !amountPaid}>Save payment</button>
+      <button className="cta" onClick={save} disabled={!from || !to || !amountPaid || (q?.exceedsLease ?? false)}>Save payment</button>
     </Modal>
   );
 }

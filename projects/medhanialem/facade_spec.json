@@ -73,6 +73,41 @@
    "src": "PHOTO",
    "note": "galleries are one continuous curve on photos 2 and 3"
   },
+  "back_path": {
+   "src": "MAP",
+   "v": [
+    [
+     80.2,
+     25.1
+    ],
+    [
+     74.9,
+     31.9
+    ],
+    [
+     63.9,
+     34.1
+    ],
+    [
+     46.3,
+     33.2
+    ],
+    [
+     31.6,
+     31.9
+    ],
+    [
+     17.3,
+     34.1
+    ]
+   ],
+   "note": "back wall points of the map outline, up to the notch behind the tower"
+  },
+  "back_smooth": {
+   "v": true,
+   "src": "OWNER",
+   "note": "the back mirrors the front: one smooth curve like the front"
+  },
   "shop_floors": {
    "v": [
     "ground",
@@ -275,11 +310,15 @@
   },
   "cladding_faces": {
    "v": [
-    "right",
-    "back"
+    "right"
    ],
    "src": "PHOTO",
-   "note": "right side white panels with a vertical glass slot (photo 2); back not seen"
+   "note": "right side white panels with a vertical glass slot (photo 2)"
+  },
+  "back_mirrors_front": {
+   "v": true,
+   "src": "OWNER",
+   "note": "owner 2026-12-21: curtain glass, stepped white bands and a corner column on the back, mirroring the front"
   },
   "cladding_slot_width": {
    "v": 1.4,
@@ -476,7 +515,7 @@
   "render_wall": {
    "v": "#d4d0c8",
    "src": "ASSUMED",
-   "note": "back of the podium: not on any photo"
+   "note": "not used while the back mirrors the front"
   }
  }
 }

@@ -3,13 +3,26 @@ import { api, qs } from '../lib/api';
 import { ethLabel, etb } from '../lib/format';
 import type { Floor, Unit } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
-import { Badge, ErrorBox, Field, Modal, CardTable } from '../ui';
+import { Badge, ErrorBox, Field, Modal, CardTable, Tabs } from '../ui';
+import { Owners } from './Owners';
 
 type Editing = { id?: string; floorId: string; unitNumber: string; sizeM2: string; rentGross: string; equipment: string; problems: string; underMaintenance: boolean };
 
-export function Units({ onMap3d }: { onMap3d?: (unitNumber: string) => void } = {}) {
+/** Units, and (for the office) who owns each unit: malls where shops were sold to separate owners. */
+export function Units({ onMap3d, role = 'admin', initialSearch = '' }: { onMap3d?: (unitNumber: string) => void; role?: string; initialSearch?: string } = {}) {
+  const [tab, setTab] = useState<'units' | 'owners'>('units');
+  const seeOwners = ['admin', 'manager', 'accountant', 'auditor'].includes(role);
+  return (
+    <>
+      {seeOwners && <Tabs tabs={[['units', 'Units'], ['owners', 'Owners']]} value={tab} onChange={setTab} />}
+      {tab === 'units' || !seeOwners ? <UnitList onMap3d={onMap3d} initialSearch={initialSearch} /> : <Owners canEdit={['admin', 'manager'].includes(role)} />}
+    </>
+  );
+}
+
+function UnitList({ onMap3d, initialSearch = '' }: { onMap3d?: (unitNumber: string) => void; initialSearch?: string }) {
   const [status, setStatus] = useState<string>('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const { data, error, reload } = useLoad(() => api<Unit[]>(`/units${qs({ status, search })}`), [status, search]);
   const floors = useLoad(() => api<Floor[]>('/floors'), []);
   const [details, setDetails] = useState<Unit | null>(null);
@@ -56,7 +69,7 @@ export function Units({ onMap3d }: { onMap3d?: (unitNumber: string) => void } = 
         <tbody>{data?.map((u) => (
           <tr key={u.id}>
             <td>{u.unitNumber}</td><td>{u.sizeM2 ?? '—'}</td><td>{u.baseRent.toFixed(2)}</td><td>{u.rentWithVat.toFixed(2)}</td>
-            <td><Badge value={u.status} /></td><td>{u.floorName}</td><td>{u.tenantName ?? '—'}</td>
+            <td className="key"><Badge value={u.status} /></td><td>{u.floorName}</td><td>{u.tenantName ?? '—'}</td>
             <td className="actions">
               <button className="link" onClick={() => setEdit({ id: u.id, floorId: floors.data?.find((f) => f.floorKey === u.floorKey)?.id ?? '', unitNumber: u.unitNumber, sizeM2: u.sizeM2?.toString() ?? '', rentGross: String(u.rentWithVat), equipment: u.equipment ?? '', problems: u.problems ?? '', underMaintenance: u.status === 'under_maintenance' })}>Edit</button>
               <button className="link danger" onClick={() => remove(u)}>Delete</button>

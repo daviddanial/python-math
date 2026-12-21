@@ -23,6 +23,13 @@ front:
   path: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5], [75.0, 17.2], [80.2, 25.1]]
   smooth: true
 
+# [owner 2026-12-21] "The back faces should be mirror of the front": the back has the same open galleries with shop
+# fronts and glass railings. The back wall's map points are smoothed the same way, and the podium floors take
+# back_setback_m like front_setback_m. Right to left as seen from the street; stops at the notch behind the tower.
+back:
+  path: [[80.2, 25.1], [74.9, 31.9], [63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]]
+  smooth: true
+
 floor_to_floor_m: 3.8        # ESTIMATE: storeys look slightly taller than 3.5 m on the facade photos
 slab_thickness_m: 0.3
 unit_height_m: 3.2
@@ -48,13 +55,14 @@ floors:
   # [owner photos 2026-12-18] ground..3 have OPEN GALLERIES on the street side: the outline (roof edge on the map) is the
   # railing line, the shop fronts stand ~2.5 m behind it (ESTIMATE from the photos). The gallery slabs, dark slab edges,
   # glass railings and shop fronts are made by blender/facade_kit.py.
-  - {key: "ground", name: "Ground Floor", front_setback_m: 2.5}
-  - {key: "1", name: "Floor 1", front_setback_m: 2.5}
-  - {key: "2", name: "Floor 2", front_setback_m: 2.5}
-  - {key: "3", name: "Floor 3", front_setback_m: 2.5}
+  - {key: "ground", name: "Ground Floor", front_setback_m: 2.5, back_setback_m: 2.5}
+  - {key: "1", name: "Floor 1", front_setback_m: 2.5, back_setback_m: 2.5}
+  - {key: "2", name: "Floor 2", front_setback_m: 2.5, back_setback_m: 2.5}
+  - {key: "3", name: "Floor 3", front_setback_m: 2.5, back_setback_m: 2.5}
   - key: "4"
     name: "Floor 4"
     front_setback_m: 1.5     # ESTIMATE: the green glazed top floor stands a little behind the railing line
+    back_setback_m: 1.5      # [owner 2026-12-21] the back mirrors the front
     atrium: false            # ESTIMATE: glazed top floor sits over the skylight level; set true if the void continues
   # [project lead, 2026-12-17] the tall part on the LEFT (as seen from the roundabout) is the same building: 6 more floors above the mall.
   # [owner photos 2026-12-18] its white corner column comes down to the street at the LEFT END of the front, and its

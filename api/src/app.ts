@@ -8,6 +8,9 @@ import type { Db } from './db.js';
 import { errorHandler, HttpError } from './errors.js';
 import { ethToIso, isoToEth } from './lib/ethcal.js';
 import { building3dRoutes } from './routes/building3d.js';
+import { documentRoutes } from './routes/documents.js';
+import { opsRoutes } from './routes/ops.js';
+import { reportRoutes } from './routes/reports.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { publicRoutes } from './routes/public.js';
 import { smsRoutes, type Provider } from './routes/sms.js';
@@ -62,5 +65,8 @@ export async function buildApp(opts: { db: Db; jwtSecret: string; companyCode: s
   publicRoutes(app, opts.db, opts.companyCode);
   smsRoutes(app, opts.db, opts.smsProvider);
   map3dRoutes(app, opts.db);
+  opsRoutes(app, opts.db);
+  documentRoutes(app, opts.db);
+  reportRoutes(app, opts.db);
   return app;
 }

@@ -11,23 +11,23 @@ import { LATE_PAYMENTS_SQL, LEASE_VIEW_SQL, REPEAT_LATE_THRESHOLD } from './tena
  *   before  – N days before the rent due date (friendly)
  *   due     – on the due date
  *   overdue – the day after, then every `overdue_every` days while unpaid
- *   repeat  – instead of "before" for tenants who paid late REPEAT_LATE_THRESHOLD+ times in 12 months (a warning)
+ *   repeat  – only if warn_repeat is on: instead of "before" for tenants who paid late REPEAT_LATE_THRESHOLD+ times in 12 months
  * Sending: SMS_PROVIDER=none (default) keeps messages queued for CSV export → upload to Ethio Telecom's
  * group/bulk SMS service; "afromessage" or "http" sends through an Ethiopian SMS gateway API. Keys only in env vars.
  */
 
 export type SmsKind = 'before' | 'due' | 'overdue' | 'repeat' | 'test';
 export interface SmsSettings {
-  enabled: boolean; daysBefore: number; sendHour: number; overdueEvery: number;
+  enabled: boolean; daysBefore: number; sendHour: number; overdueEvery: number; warnRepeat: boolean;
   tplBefore: string; tplDue: string; tplOverdue: string; tplRepeat: string;
 }
+// Amharic + English (owner's pick). Amharic SMS carry 70 characters each: these are 3–4 SMS. Have a native speaker check the wording.
 export const DEFAULT_SMS: SmsSettings = {
-  enabled: false, daysBefore: 3, sendHour: 9, overdueEvery: 7,
-  // Pick: Amharic + English in one message; friendly reminder for everyone (no warning text for repeat late payers).
-  tplBefore: 'ክብርት {name}፣ የሱቅ {unit} ኪራይ {amount} ብር በ{due} ይከፈላል። እናመሰግናለን። Dear {name}, rent for unit {unit} (ETB {amount}) is due on {due}. Thank you. {company} {phone}',
-  tplDue: 'ክብርት {name}፣ የሱቅ {unit} ኪራይ {amount} ብር ዛሬ ({due}) ይከፈላል። Dear {name}, rent for unit {unit} (ETB {amount}) is due TODAY ({due}). Please pay at the office or by telebirr. {company} {phone}',
-  tplOverdue: 'ክብርት {name}፣ የሱቅ {unit} ኪራይ {amount} ብር በ{due} ተጠብቆ ነበር፤ {days} ቀናት አልፈዋል። እባክዎ አሁን ይክፈሉ። Dear {name}, rent for unit {unit} (ETB {amount}) was due on {due} and is {days} days late. Please pay now. {company} {phone}',
-  tplRepeat: 'ክብርት {name}፣ የሱቅ {unit} ኪራይ {amount} ብር በ{due} ይከፈላል። እናመሰግናለን። Dear {name}, rent for unit {unit} (ETB {amount}) is due on {due}. Thank you. {company} {phone}',
+  enabled: false, daysBefore: 3, sendHour: 9, overdueEvery: 7, warnRepeat: false,
+  tplBefore: 'ውድ {name}፣ የሱቅ {unit} ኪራይ ብር {amount} እስከ {due_et} ይከፈላል። እናመሰግናለን። / Dear {name}, rent for unit {unit} (ETB {amount}) is due on {due_gc}. {company} {phone}',
+  tplDue: 'ውድ {name}፣ የሱቅ {unit} ኪራይ ብር {amount} ዛሬ {due_et} ይከፈላል። / Dear {name}, rent for unit {unit} (ETB {amount}) is due TODAY. {company} {phone}',
+  tplOverdue: 'ውድ {name}፣ የሱቅ {unit} ኪራይ ብር {amount} {days} ቀን ዘግይቷል፤ እባክዎ ዛሬ ይክፈሉ። / Dear {name}, rent for unit {unit} (ETB {amount}) is {days} days late. Please pay today. {company} {phone}',
+  tplRepeat: 'ማሳሰቢያ {name}፦ ኪራይ በዚህ ዓመት {late} ጊዜ ዘግይቷል። ብር {amount} እስከ {due_et} ይከፈል። / WARNING {name}: rent was paid late {late} times this year. ETB {amount} is due {due_gc}. {company} {phone}',
 };
 
 /** 09XXXXXXXX / 07XXXXXXXX / +2519… / 2519… → +2519XXXXXXXX; anything else → null. */
@@ -59,9 +59,9 @@ export function planReminders(leases: ReminderLease[], late12m: Map<number, numb
   const groups = new Map<string, { kind: SmsKind; l: ReminderLease[]; due: string; days: number }>();
   for (const l of leases) {
     if (l.rentDays === null) continue;
-    // Pick: friendly reminder for everyone — repeat late payers are not sent a separate warning text.
+    const repeater = (late12m.get(l.tenantId) ?? 0) >= REPEAT_LATE_THRESHOLD;
     let kind: SmsKind | null = null;
-    if (l.rentDays === s.daysBefore) kind = 'before';
+    if (l.rentDays === s.daysBefore) kind = repeater && s.warnRepeat ? 'repeat' : 'before';
     else if (l.rentDays === 0) kind = 'due';
     else if (l.rentDays < 0 && (-l.rentDays - 1) % s.overdueEvery === 0) kind = 'overdue';
     if (!kind) continue;
@@ -80,6 +80,7 @@ export function planReminders(leases: ReminderLease[], late12m: Map<number, numb
     const body = fillTemplate(tpl, {
       name: t.fullName.split(' ')[0], unit: g.l.map((x) => x.unitNumber).sort().join(', '),
       amount: amount.toLocaleString('en-US', { maximumFractionDigits: 2 }), due: dueLabel(g.due), days: g.days,
+      due_et: isoToEth(g.due).label, due_gc: dueLabel(g.due).split(' (')[0],
       late: late12m.get(t.tenantId) ?? 0, company: company.name, phone: company.phone,
     });
     // overdue repeats every N days: the step number keeps each repeat a new message, but never twice the same day
@@ -125,7 +126,7 @@ export function providerFromEnv(env = process.env): Provider {
 }
 
 // ---------- database side ----------
-const SETTINGS_SQL = `SELECT enabled, days_before AS "daysBefore", send_hour AS "sendHour", overdue_every AS "overdueEvery",
+const SETTINGS_SQL = `SELECT enabled, days_before AS "daysBefore", send_hour AS "sendHour", overdue_every AS "overdueEvery", warn_repeat AS "warnRepeat",
   tpl_before AS "tplBefore", tpl_due AS "tplDue", tpl_overdue AS "tplOverdue", tpl_repeat AS "tplRepeat"
   FROM sms_settings WHERE company_id = $1`;
 export async function smsSettings(db: Db, companyId: string): Promise<SmsSettings> {
@@ -210,20 +211,21 @@ export function smsRoutes(app: FastifyInstance, db: Db, provider: Provider = pro
   app.get('/api/v1/sms/settings', { preHandler: allow(SMS_VIEW) }, async (req) => ({
     ...(await smsSettings(db, req.user.companyId)),
     gateway: { provider: provider.name, ready: provider.ready, sender: process.env.SMS_SENDER ?? null },
-    placeholders: ['{name}', '{unit}', '{amount}', '{due}', '{days}', '{late}', '{company}', '{phone}'],
+    placeholders: ['{name}', '{unit}', '{amount}', '{due}', '{due_et}', '{due_gc}', '{days}', '{late}', '{company}', '{phone}'],
+    defaults: DEFAULT_SMS,
   }));
 
   app.put('/api/v1/sms/settings', { preHandler: allow(ROLES.admin) }, async (req) => {
     const b = z.object({
       enabled: z.boolean(), daysBefore: z.number().int().min(1).max(30), sendHour: z.number().int().min(6).max(20),
-      overdueEvery: z.number().int().min(1).max(30), tplBefore: tpl, tplDue: tpl, tplOverdue: tpl, tplRepeat: tpl,
+      overdueEvery: z.number().int().min(1).max(30), warnRepeat: z.boolean().default(false), tplBefore: tpl, tplDue: tpl, tplOverdue: tpl, tplRepeat: tpl,
     }).parse(req.body);
     await db.query(
-      `INSERT INTO sms_settings (company_id, enabled, days_before, send_hour, overdue_every, tpl_before, tpl_due, tpl_overdue, tpl_repeat)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      `INSERT INTO sms_settings (company_id, enabled, days_before, send_hour, overdue_every, tpl_before, tpl_due, tpl_overdue, tpl_repeat, warn_repeat)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        ON CONFLICT (company_id) DO UPDATE SET enabled=$2, days_before=$3, send_hour=$4, overdue_every=$5,
-         tpl_before=$6, tpl_due=$7, tpl_overdue=$8, tpl_repeat=$9, updated_at=now()`,
-      [req.user.companyId, b.enabled, b.daysBefore, b.sendHour, b.overdueEvery, b.tplBefore, b.tplDue, b.tplOverdue, b.tplRepeat]);
+         tpl_before=$6, tpl_due=$7, tpl_overdue=$8, tpl_repeat=$9, warn_repeat=$10, updated_at=now()`,
+      [req.user.companyId, b.enabled, b.daysBefore, b.sendHour, b.overdueEvery, b.tplBefore, b.tplDue, b.tplOverdue, b.tplRepeat, b.warnRepeat]);
     await audit(db, req.user.sub, 'sms_settings', req.user.companyId, 'update', undefined, { enabled: b.enabled, daysBefore: b.daysBefore });
     return smsSettings(db, req.user.companyId);
   });

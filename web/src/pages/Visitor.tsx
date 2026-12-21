@@ -8,11 +8,12 @@ import { ErrorBox, ModelBoundary } from '../ui';
 
 /**
  * Future tenants: opened by scanning a QR code (link /#visit=<token>). No staff account; the token is exchanged for a
- * short read-only "visitor" session that only reaches /visitor/overview (free shops, sizes, rents, contact, parking).
- * Pick: big 3D, list in a bottom sheet; rent hidden — "Call for price".
+ * short read-only "visitor" session that only reaches /visitor/overview (free shops, sizes, contact, parking; rents only when
+ * the admin turns on "Show rent prices on the QR page", otherwise "Call for price").
+ * Picked layout: the 3D fills the screen, the free-shop list is a bottom sheet on a phone and a side panel on a computer.
  */
 interface Overview {
-  company: { name: string; tagline: string | null; contactPhone: string | null; contactNote: string | null };
+  company: { name: string; tagline: string | null; contactPhone: string | null; contactNote: string | null; showRent?: boolean };
   building: { code: string; name: string };
   model: { url: string; geometrySource: string } | null;
   map?: { links: MapLink[]; shapes: MapShape[] };
@@ -45,8 +46,7 @@ export function Visitor({ token }: { token: string | null }) {
         if (token) {
           const r = await vfetch<{ token: string }>('/auth/qr', { method: 'POST', body: JSON.stringify({ token }) });
           sessionStorage.setItem(KEY, r.token);
-          // Keep the QR token in the address bar: it is a public poster token, and copying/sharing
-          // the URL (or reopening it later) must keep working. Stripping it broke shared links.
+          history.replaceState(null, '', `${location.pathname}#visit`);   // the QR token leaves the address bar
         }
         if (!sessionStorage.getItem(KEY)) throw new Error('Scan the QR code at the mall to see the free shops.');
         const ov = await vfetch<Overview>('/visitor/overview');
@@ -64,86 +64,83 @@ export function Visitor({ token }: { token: string | null }) {
   const free = (o?.units ?? []).filter((u) => u.available && (!floor || u.floorKey === floor));
   const sel = pick?.kind === 'unit' ? o?.units.find((u) => u.unitNumber === pick.unitNumber) : null;
   const choose = (n: string, fk: string) => setPick({ kind: 'unit', unitNumber: n, floorKey: fk });
-  const totalFree = (o?.units ?? []).filter((u) => u.available).length;
+
+  const [sheet, setSheet] = useState<'peek' | 'open'>('peek');
+  const price = (u: { rentWithVat: number | null }) => (u.rentWithVat != null ? `${etb(u.rentWithVat)} / month` : 'Call for price');
+  const freeCount = (o?.units ?? []).filter((u) => u.available).length;
+  const name = o?.company.name ?? branding?.company.name ?? '';
+
+  const list = o && (
+    <>
+      <div className="toolbar">
+        <h2>Free shops</h2>
+        <select value={floor} aria-label="Floor" onChange={(e) => { setFloor(e.target.value); setPick(null); }}>
+          <option value="">All floors</option>
+          {o.floors.map((f) => <option key={f.floorKey} value={f.floorKey}>{f.name} ({f.free} free)</option>)}
+        </select>
+      </div>
+      <div className="shop-list">
+        {free.map((u) => (
+          <button key={u.unitNumber} className={`shop ${sel?.unitNumber === u.unitNumber ? 'sel' : ''}`} onClick={() => { choose(u.unitNumber, u.floorKey); setFloor(u.floorKey); setSheet('peek'); }}>
+            <b>Shop {u.unitNumber}</b><small>{u.floorName}{u.sizeM2 ? ` · ${u.sizeM2} m²` : ''}</small><small className={u.rentWithVat == null ? 'cfp' : ''}>{price(u)}</small>
+          </button>
+        ))}
+        {free.length === 0 && <p className="muted">No free shops on this floor right now.</p>}
+      </div>
+      {o.parking && (
+        <div className="park-note">
+          <b>Parking for visitors</b>
+          <p>{o.parking.freeMinutes ? `First ${o.parking.freeMinutes} minutes free, then ` : ''}{etb(o.parking.firstHour)} the first hour
+            {o.parking.perExtraHour ? `, ${etb(o.parking.perExtraHour)} each extra hour` : ''}{o.parking.dailyMax ? `, never more than ${etb(o.parking.dailyMax)} a day` : ''}.
+            {o.parking.telebirrMerchant ? <> Pay cash or with <b>telebirr</b> (merchant {o.parking.telebirrMerchant}).</> : ' Pay at the exit.'}
+            {' '}Tenants get a parking pass for their registered car.</p>
+        </div>
+      )}
+    </>
+  );
 
   return (
-    <div className="app visitor visitor-big">
-      <header><b>{o?.company.name ?? branding?.company.name ?? ''}</b><span className="muted">Shops for rent</span></header>
-      <main>
-        <ErrorBox error={err} />
-        {o && (
-          <>
-            {o.model ? (
-              <>
-                <div className="visitor-stage">
-                  <ModelBoundary fallback={<div className="model-missing">The 3D view is not available on this device — the list of free shops below has everything.</div>}>
-                    <Canvas camera={{ position: [30, 25, 30], fov: 45 }} dpr={[1, 2]} gl={{ antialias: true }}>
-                      <hemisphereLight args={['#ffffff', '#b9c2cf', 0.6]} />
-                      <ambientLight intensity={0.45} />
-                      <directionalLight position={[20, 40, 10]} intensity={1.2} />
-                      <Suspense fallback={null}>
-                        <Bounds fit clip observe margin={1.2}>
-                          <Building url={o.model.url} links={o.map?.links} shapes={o.map?.shapes} status={status} palette={PALETTE} selected={pick} cutawayAbove={floor || null} hideShell
-                            onPick={(p) => setPick(p && p.kind === 'unit' && status[p.unitNumber] === 'free' ? p : null)} />
-                        </Bounds>
-                      </Suspense>
-                      <OrbitControls makeDefault />
-                    </Canvas>
-                  </ModelBoundary>
-                  {o.model.geometrySource === 'rough' && <span className="badge approx visitor-badge">Approximate 3D — visit to see the real shop</span>}
+    <div className={`app visitor ${o?.model ? 'stage-mode' : ''}`}>
+      <header><b>{name}</b><span className="muted">{o ? `${freeCount} shop${freeCount === 1 ? '' : 's'} for rent` : 'Shops for rent'}</span></header>
+      {err && <main><ErrorBox error={err} /></main>}
+      {o && o.model && (
+        <div className="v-stage">
+          <div className="canvas-wrap v-canvas">
+            <ModelBoundary fallback={<div className="model-missing">The 3D view is not available on this device — the list of free shops has everything.</div>}>
+              <Canvas camera={{ position: [30, 25, 30], fov: 45 }} dpr={[1, 2]} gl={{ antialias: true }}>
+                <hemisphereLight args={['#ffffff', '#b9c2cf', 0.6]} />
+                <ambientLight intensity={0.45} />
+                <directionalLight position={[20, 40, 10]} intensity={1.2} />
+                <Suspense fallback={null}>
+                  <Bounds fit clip observe margin={1.2}>
+                    <Building url={o.model.url} links={o.map?.links} shapes={o.map?.shapes} status={status} palette={PALETTE} selected={pick} cutawayAbove={floor || null} hideShell
+                      onPick={(p) => setPick(p && p.kind === 'unit' && status[p.unitNumber] === 'free' ? p : null)} />
+                  </Bounds>
+                </Suspense>
+                <OrbitControls makeDefault />
+              </Canvas>
+            </ModelBoundary>
+            <div className="v-legend"><span style={{ color: PALETTE.free }}>■</span> Green = free · tap one
+              {o.model.geometrySource === 'rough' && <span className="badge approx">Approximate 3D</span>}</div>
+          </div>
+          <aside className={`v-sheet ${sheet}`} aria-label="Free shops">
+            <button className="v-handle" aria-expanded={sheet === 'open'} onClick={() => setSheet(sheet === 'open' ? 'peek' : 'open')}>
+              <i aria-hidden="true" /><span>{sheet === 'open' ? 'Show the 3D' : `See all ${freeCount} free shops`}</span>
+            </button>
+            <div className="v-sheet-body">
+              {sel ? (
+                <div className="v-sel">
+                  <h3>Shop {sel.unitNumber} <span className="badge b-free">free</span></h3>
+                  <p>{sel.floorName}{sel.sizeM2 ? ` · ${sel.sizeM2} m²` : ''} · <b>{sel.rentWithVat != null ? `${etb(sel.rentWithVat)} / month incl. 15% VAT` : 'Call for price'}</b></p>
                 </div>
-                <section className="sheet visitor-sheet">
-                  <div className="grab" />
-                  <div className="sheet-head">
-                    <b>{totalFree} free {totalFree === 1 ? 'shop' : 'shops'}{floor ? ` · ${free.length} on this floor` : ''}</b>
-                    <select value={floor} onChange={(e) => { setFloor(e.target.value); setPick(null); }} aria-label="Floor">
-                      <option value="">All floors</option>
-                      {o.floors.map((f) => <option key={f.floorKey} value={f.floorKey}>{f.name} ({f.free} free)</option>)}
-                    </select>
-                  </div>
-                  <p className="muted" style={{ margin: '2px 0 6px', fontSize: 12 }}><span style={{ color: PALETTE.free }}>■</span> Green = free. Tap a green shop in 3D, or pick one below.</p>
-                  {free.length === 0 && <p className="muted">No free shops on this floor right now.</p>}
-                  <div className="sheet-list">
-                    {free.map((u) => (
-                      <button key={u.unitNumber} className={`sheet-row${sel?.unitNumber === u.unitNumber ? ' sel' : ''}`} onClick={() => choose(u.unitNumber, u.floorKey)}>
-                        <b>Shop {u.unitNumber}</b><small>{u.floorName}{u.sizeM2 ? ` · ${u.sizeM2} m²` : ''}</small><span>Call for price</span>
-                      </button>
-                    ))}
-                  </div>
-                  {sel && (
-                    <div className="sheet-sel">
-                      <h3>Shop {sel.unitNumber} <span className="badge b-free">free</span></h3>
-                      <p style={{ margin: '2px 0' }}>{sel.floorName}{sel.sizeM2 ? ` · ${sel.sizeM2} m²` : ''} · <b>Call for price</b></p>
-                      <Contact o={o} unit={sel.unitNumber} />
-                    </div>
-                  )}
-                  {o.parking && (
-                    <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
-                      Parking: {o.parking.freeMinutes ? `first ${o.parking.freeMinutes} min free, then ` : ''}{etb(o.parking.firstHour)} first hour
-                      {o.parking.perExtraHour ? `, ${etb(o.parking.perExtraHour)} each extra hour` : ''}{o.parking.dailyMax ? `, max ${etb(o.parking.dailyMax)} a day` : ''}. Pay at the exit.
-                    </p>
-                  )}
-                </section>
-              </>
-            ) : (
-              <>
-                <div className="kpis">
-                  <div className="kpi good"><b>{totalFree}</b><span>shops free now</span></div>
-                  {o.floors.filter((f) => f.free > 0).slice(0, 4).map((f) => <div key={f.floorKey} className="kpi"><b>{f.free}</b><span>free on {f.name}</span></div>)}
-                </div>
-                <div className="shop-list">
-                  {free.map((u) => (
-                    <button key={u.unitNumber} className={`shop ${sel?.unitNumber === u.unitNumber ? 'sel' : ''}`} onClick={() => choose(u.unitNumber, u.floorKey)}>
-                      <b>Shop {u.unitNumber}</b><small>{u.floorName}{u.sizeM2 ? ` · ${u.sizeM2} m²` : ''}</small><small>Call for price</small>
-                    </button>
-                  ))}
-                </div>
-                <Contact o={o} />
-              </>
-            )}
-          </>
-        )}
-      </main>
+              ) : <p className="muted v-hint">Tap a green shop in the 3D, or pick one from the list.</p>}
+              <Contact o={o} unit={sel?.unitNumber} />
+              {list}
+            </div>
+          </aside>
+        </div>
+      )}
+      {o && !o.model && <main><Contact o={o} />{list}</main>}
     </div>
   );
 }

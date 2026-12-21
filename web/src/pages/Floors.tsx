@@ -19,7 +19,7 @@ export function Floors() {
       <CardTable>
         <thead><tr><th>Floor Name</th><th>Total Units</th><th>Rented Units</th><th>Free Units</th><th>Under Maintenance</th></tr></thead>
         <tbody>{data?.map((f) => (
-          <tr key={f.id}><td>{f.name}</td><td>{f.totalUnits}</td><td>{f.rentedUnits}</td><td>{f.freeUnits}</td><td>{f.underMaintenance}</td></tr>
+          <tr key={f.id}><td>{f.name}</td><td>{f.totalUnits}</td><td>{f.rentedUnits}</td><td className="key">{f.freeUnits}</td><td>{f.underMaintenance}</td></tr>
         ))}</tbody>
       </CardTable>
       {adding && (

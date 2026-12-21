@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { Fragment, useEffect, useMemo } from 'react';
+import { Fragment, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from '@react-three/fiber';
-import { useThree, type ThreeEvent } from '@react-three/fiber';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import { KTX2Loader } from 'three-stdlib'; // same loader family drei's useGLTF uses
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'; // reflections for the glass (no network)
 
 /** unitNumber = the unit shown (after links); modelUnit = the model piece clicked; shapeId = a drawn shape. */
 export type Pick = { kind: 'unit'; unitNumber: string; floorKey: string; modelUnit?: string; shapeId?: string } | { kind: 'floor'; floorKey: string };
@@ -20,10 +20,27 @@ export const STATUS_COLORS: Record<DisplayStatus, string> = {
   contract_expired: '#8e5bd0', under_maintenance: '#7a7a7a', unknown: '#cccccc',
 };
 
+/** 3D looks (owner's pick: soft by default; sharp outlines and blueprint as options). */
+export type Look = 'soft' | 'sharp' | 'blueprint';
+export const LOOKS: { id: Look; label: string; bg: string }[] = [
+  { id: 'soft', label: 'Soft', bg: '#eef1f6' }, { id: 'sharp', label: 'Sharp outlines', bg: '#e7ebf1' }, { id: 'blueprint', label: 'Blueprint', bg: '#0e1a33' },
+];
+const NAVY = '#1b2c52';
+/** The colour a status shows in a look: soft = lighter, blueprint = only the statuses that need attention are coloured. */
+export function lookColor(hex: string, look: Look, status?: string) {
+  if (look === 'soft') return '#' + new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), 0.3).getHexString();
+  if (look === 'blueprint' && (status === 'occupied' || status === 'unknown' || status === undefined)) return NAVY;
+  return hex;
+}
+
 /** glTF extras arrive as userData. Multi-material objects become Groups of child meshes, so walk up from the hit mesh. */
 export function resolvePick(o: THREE.Object3D | null): Pick | null {
   for (let n = o; n; n = n.parent) {
     const x = n.userData;
+    // a shop front (blender/facade_kit.py) selects the unit behind it; one with no unit selects its floor
+    if (x?.kind === 'shopfront') return x.unit_number
+      ? { kind: 'unit', unitNumber: String(x.unit_number), floorKey: String(x.floor_key), modelUnit: String(x.unit_number) }
+      : { kind: 'floor', floorKey: String(x.floor_key) };
     if (x?.kind === 'unit') return { kind: 'unit', unitNumber: String(x.unit_number), floorKey: String(x.floor_key),
       ...(x.shape_id ? { shapeId: String(x.shape_id) } : { modelUnit: String(x.unit_number) }) };
     if (x?.kind === 'floor') return { kind: 'floor', floorKey: String(x.floor_key) };
@@ -31,136 +48,41 @@ export function resolvePick(o: THREE.Object3D | null): Pick | null {
   return null;
 }
 
+/** Part of the architectural facade (glass, aluminium, shop fronts, signs): never recoloured by unit status. */
+export function inFacade(o: THREE.Object3D | null) {
+  for (let n = o; n; n = n.parent) if (['shell', 'shopfront', 'sign'].includes(n.userData?.kind)) return true;
+  return false;
+}
+
+/**
+ * Sky reflections for glass and metal, made here (no HDR download): a gradient sky dome rendered once into a
+ * prefiltered environment map per renderer. Only facade materials get it, so unit colours stay exactly as set.
+ */
+const skyEnvs = new WeakMap<THREE.WebGLRenderer, THREE.Texture>();
+function skyEnv(gl: THREE.WebGLRenderer) {
+  let t = skyEnvs.get(gl);
+  if (t) return t;
+  const geo = new THREE.SphereGeometry(100, 48, 24);
+  const top = new THREE.Color('#5f95d1'), horizon = new THREE.Color('#e9eef4'), ground = new THREE.Color('#6a6a68');
+  const pos = geo.getAttribute('position'), col: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 100, c = y >= 0 ? horizon.clone().lerp(top, Math.pow(y, 0.6)) : horizon.clone().lerp(ground, Math.min(1, -y * 4));
+    col.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const sky = new THREE.Scene();
+  sky.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 5.6, 5) }));
+  sun.position.set(40, 60, 50);
+  sky.add(sun);
+  const pm = new THREE.PMREMGenerator(gl);
+  t = pm.fromScene(sky, 0.02).texture;
+  pm.dispose(); geo.dispose();
+  skyEnvs.set(gl, t);
+  return t;
+}
+
 const floorOrder = (key: string) => (key === 'ground' ? 0 : key.startsWith('b') ? -Number(key.slice(1)) : Number(key));
-
-/** Lighter palette for the "soft" 3D look (pick: soft, no outlines). */
-export const SOFT_COLORS: Record<DisplayStatus, string> = {
-  free: '#8fceaa', occupied: '#9fb7e6', rent_due_soon: '#f1cf86', rent_overdue: '#ec9a9a',
-  contract_expired: '#c3a8e6', under_maintenance: '#b4bac4', unknown: '#d7dce4',
-};
-
-/** Procedural facade look for rough (no-CAD) models — colours and patterns taken from the building
- *  photos (white slab bands, warm lit shopfronts, green-glass tower ribbons); no photo textures. */
-function facadeCanvas(kind: 'podium' | 'tower', storeys: number): HTMLCanvasElement {
-  const W = 1024;
-  const SH = 64;
-  const H = SH * storeys;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d')!;
-  let seed = 987654321;
-  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  if (kind === 'tower') {
-    // Blue-teal glass curtain wall (sky reflection) with staggered white bands, as on the real tower.
-    const g0 = ctx.createLinearGradient(0, 0, 0, H);
-    g0.addColorStop(0, '#4aa8c2'); g0.addColorStop(0.5, '#2f8aa8'); g0.addColorStop(1, '#1f6f8b');
-    ctx.fillStyle = g0; ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(14,38,50,0.42)'; ctx.lineWidth = 1;
-    for (let x = 0; x <= W; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-    for (let i = 0; i <= storeys; i++) { const y = i * SH; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-    const bandSets: [number, number][][] = [
-      [[0, 0.62]], [[0, 0.34]], [[0.16, 0.5]], [[0, 0.86]], [[0, 0.24]], [[0.28, 0.55]], [[0, 0.72]], [[0, 0.42]],
-    ];
-    for (let i = 0; i < storeys; i++) {
-      const y = H - (i + 1) * SH;
-      const segs = bandSets[i % bandSets.length];
-      for (const [x0, w] of segs) {
-        ctx.fillStyle = '#eef1ee';
-        ctx.fillRect(x0 * W, y + SH * 0.24, w * W, SH * 0.20);
-        ctx.fillStyle = 'rgba(90,110,112,0.25)';
-        ctx.fillRect(x0 * W, y + SH * 0.44, w * W, 2);
-      }
-    }
-    // white solid end walls (the tower's two ends are white panel cladding)
-    for (const x0 of [0, W * 0.92]) {
-      ctx.fillStyle = '#edf0ec'; ctx.fillRect(x0, 0, W * 0.08, H);
-      ctx.strokeStyle = 'rgba(120,130,128,0.35)'; ctx.lineWidth = 1;
-      for (let yy = 0; yy <= H; yy += SH / 3) { ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(x0 + W * 0.08, yy); ctx.stroke(); }
-    }
-    ctx.strokeStyle = 'rgba(120,130,128,0.4)'; ctx.lineWidth = 1;   // vertical seam in the white-wall swatch
-    ctx.beginPath(); ctx.moveTo(W * 0.04, 0); ctx.lineTo(W * 0.04, H); ctx.stroke();
-    ctx.fillStyle = '#1b2930'; ctx.fillRect(0, 0, W, 7);   // dark roof-edge band
-  } else {
-    ctx.fillStyle = '#1d2226'; ctx.fillRect(0, 0, W, H);
-    const bands = ['#ffd98a', '#ffe8b8', '#fff4dc', '#ffcf73', '#ffddab', '#d7ecff', '#ffd09a'];
-    const signColors = ['#b5121b', '#f1f1f1', '#12924a', '#0b4f9e', '#111111', '#e0b100'];
-    for (let i = 0; i < storeys; i++) {
-      const y = H - (i + 1) * SH;
-      if (i === storeys - 1) {   // top podium store: green-glass box (as on the real podium roof)
-        const g = ctx.createLinearGradient(0, y, 0, y + SH);
-        g.addColorStop(0, '#63b39a'); g.addColorStop(0.5, '#3f8a72'); g.addColorStop(1, '#2a5a48');
-        ctx.fillStyle = g; ctx.fillRect(0, y, W, SH);
-        ctx.strokeStyle = 'rgba(16,26,32,0.65)'; ctx.lineWidth = 2;
-        for (let x = 0; x <= W; x += 48) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + SH); ctx.stroke(); }
-        for (let ry = 1; ry <= 3; ry++) { ctx.beginPath(); ctx.moveTo(0, y + (SH * ry) / 4); ctx.lineTo(W, y + (SH * ry) / 4); ctx.stroke(); }
-        ctx.fillStyle = 'rgba(255,230,170,0.20)';
-        for (let x = 0; x < W; x += 48) if (rnd() < 0.35) ctx.fillRect(x + 2, y + 2, 44, SH - 4);
-        continue;
-      }
-      ctx.fillStyle = '#1c2227'; ctx.fillRect(0, y, W, SH);
-      const bw = 64;
-      for (let x = 0; x < W; x += bw) {
-        const lit = rnd() < 0.86;
-        if (lit) {
-          ctx.fillStyle = bands[Math.floor(rnd() * bands.length)];
-          ctx.fillRect(x + 3, y + SH * 0.30, bw - 6, SH * 0.63);
-          ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.moveTo(x + bw / 2, y + SH * 0.30); ctx.lineTo(x + bw / 2, y + SH * 0.93); ctx.stroke();
-          ctx.fillStyle = 'rgba(90,60,30,0.25)';
-          ctx.fillRect(x + 5, y + SH * 0.72, bw - 10, SH * 0.15);
-        } else {
-          ctx.fillStyle = '#27313a'; ctx.fillRect(x + 3, y + SH * 0.30, bw - 6, SH * 0.63);
-        }
-        if (rnd() < 0.6) {
-          ctx.fillStyle = signColors[Math.floor(rnd() * signColors.length)];
-          ctx.fillRect(x + 5, y + SH * 0.17, bw - 10, SH * 0.11);
-        }
-      }
-      ctx.fillStyle = '#ecefe9'; ctx.fillRect(0, y, W, SH * 0.16);
-      ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(0, y + SH * 0.16, W, 2);
-      ctx.strokeStyle = 'rgba(200,214,218,0.85)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(0, y + SH * 0.30); ctx.lineTo(W, y + SH * 0.30); ctx.stroke();
-    }
-  }
-  return c;
-}
-
-/** Paint a rough model's shell with the procedural facade; UVs in world space (optimized GLBs quantize positions). */
-function paintFacade(mesh: THREE.Mesh) {
-  mesh.updateWorldMatrix(true, false);
-  const box = new THREE.Box3().setFromObject(mesh);
-  const size = new THREE.Vector3();
-  box.getSize(size);
-  const height = Math.max(1, size.y);
-  const storeys = Math.max(1, Math.round(height / 3.8));
-  const kind: 'podium' | 'tower' = size.x * size.z < 1000 ? 'tower' : 'podium';
-  const geom = mesh.geometry;
-  const g = geom.index ? geom.toNonIndexed() : geom;
-  const pos = g.attributes.position;
-  const uv = new Float32Array(pos.count * 2);
-  const a = new THREE.Vector3(); const b = new THREE.Vector3(); const c = new THREE.Vector3();
-  const e1 = new THREE.Vector3(); const e2 = new THREE.Vector3(); const n = new THREE.Vector3();
-  const dx = Math.max(1e-6, size.x); const dz = Math.max(1e-6, size.z);
-  for (let t = 0; t < pos.count; t += 3) {
-    a.fromBufferAttribute(pos, t).applyMatrix4(mesh.matrixWorld);
-    b.fromBufferAttribute(pos, t + 1).applyMatrix4(mesh.matrixWorld);
-    c.fromBufferAttribute(pos, t + 2).applyMatrix4(mesh.matrixWorld);
-    e1.subVectors(b, a); e2.subVectors(c, a); n.crossVectors(e1, e2);
-    const side = Math.abs(n.x) > Math.abs(n.z);
-    const whiteWall = kind === 'tower' && side;   // the tower's end walls are white panel cladding (see photo)
-    [a, b, c].forEach((p, k) => {
-      const s = side ? (p.z - box.min.z) / dz : (p.x - box.min.x) / dx;
-      uv[(t + k) * 2] = whiteWall ? 0.02 + s * 0.04 : s;
-      uv[(t + k) * 2 + 1] = (p.y - box.min.y) / height;
-    });
-  }
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  mesh.geometry = g;
-  const tex = new THREE.CanvasTexture(facadeCanvas(kind, storeys));
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  mesh.material = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.02 });
-}
 
 /**
  * "Sharp" look: dark outlines on every unit and slab edge (EdgesGeometry), full anisotropic filtering on the
@@ -170,7 +92,6 @@ function sharpen(scene: THREE.Object3D, maxAniso: number) {
   if (scene.userData.sharpened) return;
   scene.userData.sharpened = true;
   const meshes: THREE.Mesh[] = [];
-  const outlineList: THREE.LineSegments[] = [];
   scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
   for (const mesh of meshes) {
     for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
@@ -178,14 +99,13 @@ function sharpen(scene: THREE.Object3D, maxAniso: number) {
     }
     const name = mesh.name + ' ' + (mesh.parent?.name ?? '');
     if (/GLASS|Photo/i.test(name) || (mesh.material as THREE.Material).transparent) continue;   // no outlines on glass/photos
+    if (inFacade(mesh)) continue;   // detailed facade: its own frames and seams are the edges
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 25),
       new THREE.LineBasicMaterial({ color: '#1d2330', transparent: true, opacity: 0.45 }));
     edges.raycast = () => {};          // outlines never steal clicks
     edges.userData.outline = true;
-    outlineList.push(edges);
     mesh.add(edges);
   }
-  scene.userData.outlines = outlineList;
 }
 
 /** A drawn outline raised to its height, in the floor's frame. Shape (x, -z) extruded along +Z, then turned so it rises along +Y. */
@@ -196,7 +116,7 @@ export function shapeGeometry(points: [number, number][], height: number) {
   return g;
 }
 
-function ShapeMesh({ s, color, selected }: { s: MapShape; color: string; selected: boolean }) {
+function ShapeMesh({ s, color, selected, look }: { s: MapShape; color: string; selected: boolean; look: Look }) {
   const geo = useMemo(() => shapeGeometry(s.points, s.height), [s.points, s.height]);
   const edges = useMemo(() => new THREE.EdgesGeometry(geo, 25), [geo]);
   useEffect(() => () => { geo.dispose(); edges.dispose(); }, [geo, edges]);
@@ -206,14 +126,17 @@ function ShapeMesh({ s, color, selected }: { s: MapShape; color: string; selecte
         <meshStandardMaterial color={color} emissive={selected ? '#ffffff' : '#000000'} emissiveIntensity={selected ? 0.35 : 0}
           transparent={s.kind === 'area'} opacity={s.kind === 'area' ? 0.75 : 1} />
       </mesh>
-      <lineSegments geometry={edges} raycast={() => null}><lineBasicMaterial color="#1d2330" transparent opacity={0.6} /></lineSegments>
+      {look !== 'soft' && <lineSegments geometry={edges} raycast={() => null}>
+        <lineBasicMaterial color={look === 'blueprint' ? '#cfe0ff' : '#1d2330'} transparent opacity={look === 'blueprint' ? 0.9 : 0.6} /></lineSegments>}
     </group>
   );
 }
 
-function DraftMesh({ d }: { d: Draft }) {
+function DraftMesh({ d, overlayY }: { d: Draft; overlayY: number }) {
+  // corners and outline sit on top of the floor's units, so they stay visible in the flat plan view
+  const y = Math.max(d.baseY + 0.03, overlayY);
   const line = useMemo(() => new THREE.BufferGeometry().setFromPoints(
-    [...d.points, ...(d.points.length > 2 ? [d.points[0]] : [])].map(([x, z]) => new THREE.Vector3(x, d.baseY + 0.03, z))), [d]);
+    [...d.points, ...(d.points.length > 2 ? [d.points[0]] : [])].map(([x, z]) => new THREE.Vector3(x, y, z))), [d, y]);
   const geo = useMemo(() => (d.points.length > 2 ? shapeGeometry(d.points, d.height) : null), [d]);
   const outline = useMemo(() => { const l = new THREE.Line(line, new THREE.LineBasicMaterial({ color: '#d97706' })); l.raycast = () => {}; return l; }, [line]);
   return (
@@ -222,7 +145,7 @@ function DraftMesh({ d }: { d: Draft }) {
         <meshStandardMaterial color="#f5b700" transparent opacity={0.45} depthWrite={false} /></mesh>}
       <primitive object={outline} />
       {d.points.map(([x, z], i) => (
-        <mesh key={i} position={[x, d.baseY + 0.05, z]} raycast={() => null}>
+        <mesh key={i} position={[x, y + 0.02, z]} raycast={() => null}>
           <sphereGeometry args={[i === 0 ? 0.25 : 0.18, 12, 12]} /><meshBasicMaterial color={i === 0 ? '#b45309' : '#f59e0b'} />
         </mesh>
       ))}
@@ -232,8 +155,8 @@ function DraftMesh({ d }: { d: Draft }) {
 
 export function Building({ url, status, selected, cutawayAbove, hideShell, onPick, onInfo, palette = STATUS_COLORS,
   links = [], shapes = [], draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null }: {
-  look?: 'soft' | 'blueprint' | 'sharp';   // 3D look preference: soft (no outlines) | blueprint (dark + white lines) | sharp (as before)
-  planFloor?: string | null;               // flat floor-plan view (top-down + 1 m grid) while drawing that floor
+  look?: Look;
+  planFloor?: string | null;     // drawing: look straight down on this floor, with a 1 m grid
   links?: MapLink[];             // model piece → another unit (merged) or hidden
   shapes?: MapShape[];           // outlines drawn in the 3D editor (closed alley, shelves, extra area)
   draft?: Draft | null;          // the outline being drawn right now
@@ -248,18 +171,9 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   cutawayAbove: string | null;   // hide floors above this floor key (null = show all)
   hideShell: boolean;            // hide facade/roof so interior units are visible
   onPick: (p: Pick | null) => void;
-  onInfo?: (info: { geometrySource: string; modelUnits: string[]; center?: [number, number, number]; size?: [number, number, number] }) => void; // "rough" = no-AutoCAD approximate layout (cad/rough_to_layout.py)
+  onInfo?: (info: { geometrySource: string; modelUnits: string[]; hasFacade: boolean }) => void; // "rough" = no-AutoCAD approximate layout (cad/rough_to_layout.py)
 }) {
   const gl = useThree((s) => s.gl);
-  const rscene = useThree((s) => s.scene);
-  useEffect(() => { // studio environment so metallic/glass facade materials reflect light instead of rendering black
-    const pm = new THREE.PMREMGenerator(gl);
-    const tex = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-    rscene.environment = tex;
-    rscene.environmentIntensity = 0.75;
-    pm.dispose();
-    return () => { rscene.environment = null; tex.dispose(); };
-  }, [gl, rscene]);
   // Decoders are served from our own origin (web/scripts/copy-decoders.mjs) — no CDN needed.
   const { scene } = useGLTF(url, '/draco/', true, (loader) => {
     loader.setKTX2Loader(new KTX2Loader().setTranscoderPath('/basis/').detectSupport(gl));
@@ -270,17 +184,46 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     const units = new Map<string, THREE.MeshStandardMaterial[]>();
     const unitMeshes = new Map<string, THREE.Object3D[]>();
     const floorObjs = new Map<string, THREE.Object3D>();
+    const outlines: THREE.LineSegments[] = [];
+    const structure: { m: THREE.MeshStandardMaterial; orig: THREE.Color }[] = []; // slabs and corridors (blueprint turns them navy)
     const unitFloor = new Map<string, string>();
     const floors: THREE.Object3D[] = [];
     const shells: THREE.Object3D[] = [];
     let geometrySource = 'cad';
+    let hasFacade = false;   // detailed facade from blender/facade_kit.py (not just the plain glass box)
+    const facadeMats = new Set<THREE.Material>();
+    const otherMats = new Set<THREE.Material>();
+    scene.traverse((o) => { // materials used outside the facade: the facade gets its own copies, so a cut never touches them
+      const m = (o as THREE.Mesh).isMesh && !inFacade(o) ? (o as THREE.Mesh).material : null;
+      if (m) (Array.isArray(m) ? m : [m]).forEach((x) => otherMats.add(x));
+    });
+    const own = new Map<THREE.Material, THREE.Material>();
     scene.traverse((o) => {
+      if (o.userData?.facade_kit || o.userData?.kind === 'shopfront') hasFacade = true;
       if (o.userData?.kind === 'building' && o.userData.geometry_source) geometrySource = String(o.userData.geometry_source);
       if (o.userData?.kind === 'floor') { floors.push(o); floorObjs.set(String(o.userData.floor_key), o); }
-      if (o.userData?.kind === 'shell') shells.push(o);
+      if (o.userData?.kind === 'shell' || o.userData?.kind === 'shopfront') shells.push(o);   // "Hide facade" hides both
+      if (o.userData?.outline) { outlines.push(o as THREE.LineSegments); return; }
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       if (mesh.parent?.userData?.outline) return;
+      if (/^(SLAB|COMMON)_/.test(mesh.name) || /^(SLAB|COMMON)_/.test(mesh.parent?.name ?? '')) {
+        for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[])
+          if (m.color && !structure.some((x) => x.m === m)) structure.push({ m, orig: m.color.clone() });
+      }
+      if (inFacade(mesh)) {   // reflections on glass and aluminium; shop fronts stay clickable, the rest never steals clicks
+        const mine = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) => {
+          if (!otherMats.has(m)) return m;
+          if (!own.has(m)) own.set(m, m.clone());
+          return own.get(m)!;
+        });
+        mesh.material = Array.isArray(mesh.material) ? mine : mine[0];
+        mine.forEach((m) => facadeMats.add(m));
+        for (const m of mine as THREE.MeshStandardMaterial[])
+          if (m.isMeshStandardMaterial && (m.metalness > 0.05 || m.transparent)) { m.envMap = skyEnv(gl); m.needsUpdate = true; }
+        if (!resolvePick(mesh)) mesh.raycast = () => {};
+        return;
+      }
       const pick = resolvePick(mesh);
       if (!pick) { mesh.raycast = () => {}; return; } // shell, roof, glass never steal clicks
       if (pick.kind !== 'unit') return;
@@ -292,6 +235,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     });
     // slab top per floor (floor frame): drawings sit on it, even when the click landed on a unit's roof
     const slabTop = new Map<string, number>();
+    const floorBox = new Map<string, THREE.Box3>(); // floor frame: slab + units (grid size, top of the units)
     for (const [k, f] of floorObjs) {
       f.updateWorldMatrix(true, true);
       const inv = new THREE.Matrix4().copy(f.matrixWorld).invert();
@@ -302,61 +246,81 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
         top = Math.max(top, b.max.y);
       });
       slabTop.set(k, Number.isFinite(top) ? top : 0);
+      const all = new THREE.Box3();
+      f.traverse((c) => { if ((c as THREE.Mesh).isMesh && !c.userData.outline) all.union(new THREE.Box3().setFromObject(c).applyMatrix4(inv)); });
+      floorBox.set(k, all);
     }
-    if (geometrySource === 'rough') {
-      // Rough models: paint the shell with the procedural facade (no photo textures).
-      for (const s of shells) {
-        const m = s as THREE.Mesh;
-        if (m.isMesh && m.name.startsWith('SHELL_Facade')) paintFacade(m);
-      }
-    }
-    return { units, unitMeshes, unitFloor, floors, floorObjs, shells, slabTop, geometrySource };
+    // where each floor ends (world height): the next floor's level. The facade is cut there when one floor is chosen.
+    const order = [...floorObjs.keys()].sort((a, b) => floorOrder(a) - floorOrder(b));
+    const floorTop = new Map<string, number>();
+    order.forEach((k, i) => {
+      const nxt = order[i + 1] ? floorObjs.get(order[i + 1]) : null;
+      floorTop.set(k, nxt ? nxt.getWorldPosition(new THREE.Vector3()).y : Infinity);
+    });
+    return { units, unitMeshes, unitFloor, floors, floorObjs, shells, slabTop, floorBox, geometrySource, outlines, structure,
+      hasFacade, facadeMats: [...facadeMats], floorTop };
   }, [scene]);
 
-  useEffect(() => {
-    const box = new THREE.Box3().setFromObject(scene);
-    const c = box.getCenter(new THREE.Vector3());
-    const s = box.getSize(new THREE.Vector3());
-    onInfo?.({ geometrySource: index.geometrySource, modelUnits: [...index.units.keys()], center: [c.x, c.y, c.z], size: [s.x, s.y, s.z] });
-  }, [index]);
+  useEffect(() => { onInfo?.({ geometrySource: index.geometrySource, modelUnits: [...index.units.keys()], hasFacade: index.hasFacade }); }, [index]);
 
-  // Pick (drawing in 3D): flat floor plan from above with a 1 m grid; restores the camera when done.
   const camera = useThree((s) => s.camera);
-  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update?: () => void } | null;
+  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null;
+  useEffect(() => { // flat plan: camera straight above the floor, no rotating (pan and zoom still work)
+    const f = planFloor ? index.floorObjs.get(planFloor) : null;
+    if (!controls) return;
+    if (!f) { controls.enableRotate = true; return; }
+    const box = new THREE.Box3().setFromObject(f), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.z);
+    camera.position.set(c.x, box.max.y + span * 1.15 + 5, c.z + 0.01);
+    controls.target.set(c.x, box.min.y, c.z);
+    controls.enableRotate = false;
+    controls.update();
+    return () => { controls.enableRotate = true; };
+  }, [planFloor, index, controls, camera]);
+  // Choosing a floor (strip, dashboard list) moves the camera up over that floor, so the cut floor is seen from above;
+  // "All" goes back to a low three-quarter view of the whole building. 0.45 s ease-out; instant with "reduce motion".
+  const fly = useRef<{ p0: THREE.Vector3; p1: THREE.Vector3; c0: THREE.Vector3; c1: THREE.Vector3; start: number } | null>(null);
+  const firstCut = useRef(true);
   useEffect(() => {
-    if (!planFloor) return;
-    const f = index.floorObjs.get(planFloor);
-    if (!f) return;
-    const b = new THREE.Box3().setFromObject(f);
-    const c = b.getCenter(new THREE.Vector3());
-    const sz = b.getSize(new THREE.Vector3());
-    const span = Math.max(sz.x, sz.z) * 1.35;
-    const prevPos = camera.position.clone();
-    const prevTarget = controls?.target.clone();
-    camera.position.set(c.x, b.max.y + span, c.z + 0.01);
-    camera.lookAt(c.x, b.max.y, c.z);
-    if (controls) { controls.target.set(c.x, b.max.y, c.z); controls.update?.(); }
-    const grid = new THREE.GridHelper(span, Math.max(4, Math.round(span)), 0x94a3b8, 0xcbd5e1);
-    grid.position.set(c.x, b.max.y + 0.02, c.z);
-    grid.raycast = () => {};
-    (scene as THREE.Object3D).add(grid);
-    return () => {
-      (scene as THREE.Object3D).remove(grid);
-      camera.position.copy(prevPos);
-      if (controls && prevTarget) { controls.target.copy(prevTarget); controls.update?.(); }
-    };
+    if (firstCut.current) { firstCut.current = false; if (cutawayAbove === null) return; }   // first view: Bounds frames the building
+    if (planFloor || !controls) return;
+    const obj = cutawayAbove ? index.floorObjs.get(cutawayAbove) : scene;
+    if (!obj) return;
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3()), r = box.getBoundingSphere(new THREE.Sphere()).radius;
+    const dir = camera.position.clone().sub(controls.target).setY(0);
+    if (dir.lengthSq() < 1e-6) dir.set(1, 0, 1);
+    dir.normalize();
+    const elev = THREE.MathUtils.degToRad(cutawayAbove ? 52 : 26);
+    const cam = camera as THREE.PerspectiveCamera;
+    const vfov = THREE.MathUtils.degToRad(cam.fov ?? 45);
+    const fov = Math.min(vfov, 2 * Math.atan(Math.tan(vfov / 2) * (cam.aspect || 1)));   // a narrow canvas: fit the width
+    const dist = (r * 1.12) / Math.sin(fov / 2);
+    const p1 = c.clone().add(new THREE.Vector3(dir.x * Math.cos(elev), Math.sin(elev), dir.z * Math.cos(elev)).multiplyScalar(dist));
+    fly.current = { p0: camera.position.clone(), p1, c0: controls.target.clone(), c1: c, start: performance.now() };
+  }, [cutawayAbove]);
+  useFrame(() => {
+    const f = fly.current;
+    if (!f || !controls) return;
+    const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const t = still ? 1 : Math.min(1, (performance.now() - f.start) / 450);
+    const e = 1 - Math.pow(1 - t, 3);
+    camera.position.lerpVectors(f.p0, f.p1, e);
+    controls.target.lerpVectors(f.c0, f.c1, e);
+    controls.update();
+    if (t >= 1) fly.current = null;
+  });
+  const grid = useMemo(() => {
+    const b = planFloor ? index.floorBox.get(planFloor) : null;
+    if (!b || b.isEmpty()) return null;
+    const size = Math.ceil(Math.max(b.max.x - b.min.x, b.max.z - b.min.z)) + 4;
+    const g = new THREE.GridHelper(size, size, '#5b6b85', '#aab4c4');
+    g.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.04, (b.min.z + b.max.z) / 2);
+    g.raycast = () => {};
+    (g.material as THREE.Material).transparent = true; (g.material as THREE.Material).opacity = 0.7;
+    return g;
   }, [planFloor, index]);
-
-  // 3D look: soft = no outlines, blueprint = light lines on dark, sharp = dark thin outlines
-  useEffect(() => {
-    const lines = (scene.userData.outlines as THREE.LineSegments[] | undefined) ?? [];
-    for (const e of lines) {
-      e.visible = look !== 'soft';
-      const mt = e.material as THREE.LineBasicMaterial;
-      mt.color.set(look === 'blueprint' ? '#cfe0ff' : '#1d2330');
-      mt.opacity = look === 'blueprint' ? 0.7 : 0.45;
-    }
-  }, [scene, look]);
 
   const linkOf = useMemo(() => new Map(links.map((l) => [l.modelUnit, l])), [links]);
   /** The unit a model piece shows: its own number, the unit it was linked to, or null = hidden. */
@@ -368,19 +332,40 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       index.unitMeshes.get(modelUnit)?.forEach((m) => { m.visible = unit !== null; });
       if (unit === null) return;
       mats.forEach((m) => {
-      m.color.set(palette[status[unit] ?? 'unknown'] ?? palette.unknown ?? '#cccccc');
+      m.color.set(lookColor(palette[status[unit] ?? 'unknown'] ?? palette.unknown ?? '#cccccc', look, status[unit] ?? 'unknown'));
       const isSel = selected?.kind === 'unit' && selected.unitNumber === unit;
       const onSelFloor = selected?.kind === 'floor' && index.unitFloor.get(unit) === selected.floorKey;
       m.emissive.set(isSel || onSelFloor ? '#ffffff' : '#000000');
       m.emissiveIntensity = isSel ? 0.35 : onSelFloor ? 0.15 : 0;
       });
     });
-  }, [index, status, selected, palette, linkOf]);
+  }, [index, status, selected, palette, linkOf, look]);
 
+  useEffect(() => {
+    for (const o of index.outlines) {
+      o.visible = look !== 'soft';
+      const m = o.material as THREE.LineBasicMaterial;
+      m.color.set(look === 'blueprint' ? '#cfe0ff' : '#1d2330'); m.opacity = look === 'blueprint' ? 0.85 : 0.45;
+    }
+    for (const { m, orig } of index.structure) m.color.copy(look === 'blueprint' ? new THREE.Color('#24375f') : orig);
+  }, [index, look]);
+
+  // A floor chosen with the facade on: the facade is cut at the top of that floor (a section), so the floor and its
+  // units show from above while the building below keeps its real look. With "Hide facade" the facade goes completely.
+  const cut = useMemo(() => new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), []);
   useEffect(() => {
     for (const f of index.floors) f.visible = cutawayAbove === null || floorOrder(f.userData.floor_key) <= floorOrder(cutawayAbove);
     for (const s of index.shells) s.visible = !hideShell;
-  }, [index, cutawayAbove, hideShell]);
+    const top = cutawayAbove === null ? Infinity : index.floorTop.get(cutawayAbove) ?? Infinity;
+    const on = !hideShell && Number.isFinite(top);
+    gl.localClippingEnabled = true;
+    cut.constant = on ? top : 0;
+    for (const m of index.facadeMats) {
+      const had = !!m.clippingPlanes?.length;
+      m.clippingPlanes = on ? [cut] : null;
+      if (had !== on) m.needsUpdate = true;   // the shader changes only when the cut appears or goes
+    }
+  }, [index, cutawayAbove, hideShell, gl, cut]);
 
   const floorPointOf = (e: { object: THREE.Object3D; point: THREE.Vector3 }): FloorPoint | null => {
     let f: THREE.Object3D | null = e.object;
@@ -419,22 +404,12 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       />
       {shapes.map((s) => {
         const f = index.floorObjs.get(s.floorKey);
-        return f ? <Fragment key={s.id}>{createPortal(<ShapeMesh s={s} color={palette[status[s.unitNumber] ?? 'unknown'] ?? palette.unknown ?? '#cccccc'}
+        return f ? <Fragment key={s.id}>{createPortal(<ShapeMesh s={s} look={look}
+          color={lookColor(palette[status[s.unitNumber] ?? 'unknown'] ?? palette.unknown ?? '#cccccc', look, status[s.unitNumber] ?? 'unknown')}
           selected={selected?.kind === 'unit' && selected.unitNumber === s.unitNumber} />, f)}</Fragment> : null;
       })}
-      {draft && index.floorObjs.get(draft.floorKey) && createPortal(<DraftMesh d={draft} />, index.floorObjs.get(draft.floorKey)!)}
+      {draft && index.floorObjs.get(draft.floorKey) && createPortal(<DraftMesh d={draft} overlayY={planFloor ? (index.floorBox.get(draft.floorKey)?.max.y ?? 0) + 0.06 : 0} />, index.floorObjs.get(draft.floorKey)!)}
+      {grid && planFloor && index.floorObjs.get(planFloor) && createPortal(<primitive object={grid} />, index.floorObjs.get(planFloor)!)}
     </>
   );
-}
-
-/** Ground layer around the building (roads, parking, green) — a separate GLB made with Sculta from OpenStreetMap. */
-export function Surroundings({ url }: { url: string }) {
-  const { scene } = useGLTF(url);
-  useMemo(() => {
-    scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) m.raycast = () => {};
-    });
-  }, [scene]);
-  return <primitive object={scene} />;
 }

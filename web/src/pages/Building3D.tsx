@@ -5,9 +5,9 @@ import { api, ApiError, buildingApi } from '../lib/api';
 import { daysLabel, etb } from '../lib/format';
 import type { Floor, Tenant } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
-import { Building, Surroundings, STATUS_COLORS, SOFT_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Pick } from '../three/Building';
-import { MapEditor, type MapData, type Tool, type UnitRow } from './MapEditor';
-import { Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
+import { Building, LOOKS, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Look, type Pick } from '../three/Building';
+import { MapEditor, rectFrom, type DrawHow, type MapData, type Tool, type UnitRow } from './MapEditor';
+import { BarFallback, Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
 import { BillPayment, CollectRent } from './Payments';
 
 interface Summary {
@@ -21,62 +21,52 @@ interface Summary {
   late?: { lateFlag: 'overdue' | 'repeat_late' | null; overdueDays: number; latePayments12m: number };
 }
 
-export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, cutaway: cutawayProp, onCutaway }: {
+const FACADE_KEY = 'destabet.hideFacade';
+/** Short floor label for the strip: G, 1 … 10, B1. */
+const floorLabel = (k: string) => (k === 'ground' ? 'G' : /^b\d+$/i.test(k) ? k.toUpperCase() : k);
+const floorRank = (k: string) => (k === 'ground' ? 0 : /^b\d+$/i.test(k) ? -Number(k.slice(1)) : Number(k) || 0);
+
+export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange }: {
+  focusFloor?: string | null; // Dashboard floor list: show the building up to this floor (null = all)
+  onFloorChange?: (floorKey: string | null) => void; // the floor strip on the 3D changed the floor (Dashboard keeps its list in step)
   title?: string;
   canEdit?: boolean;          // admin / manager: may change the 3D map
   editUnit?: string | null;   // open the editor on this unit (from Units → "Put on 3D map")
-  cutaway?: string | null;    // controlled floor cut (e.g. Dashboard floor list)
-  onCutaway?: (floorKey: string | null) => void;
 }) {
   const model = useLoad(() => buildingApi<{ url: string; version: number; geometrySource?: string }>('/model').catch((e) => {
     if (e instanceof ApiError && e.status === 404) return null; throw e;
   }), []);
-  const statusMap = useLoad(() => buildingApi<{ units: Record<string, { status: DisplayStatus }> }>('/unit-status'), []);
+  // quiet: refreshed every minute in the background, so no top bar each time
+  const statusMap = useLoad(() => buildingApi<{ units: Record<string, { status: DisplayStatus }> }>('/unit-status', { quiet: true }), []);
   const floors = useLoad(() => api<Floor[]>('/floors'), []);
   const [pick, setPick] = useState<Pick | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [cutawayState, setCutawayState] = useState<string | null>(null);
-  const cutaway = cutawayProp !== undefined ? cutawayProp : cutawayState;
-  const setCutaway = (v: string | null) => (cutawayProp !== undefined ? onCutaway?.(v) : setCutawayState(v));
-  const [hideShell, setHideShell] = useState(true);
-  const shellTouched = useRef(false);       // once the user ticks the box, don't auto-switch again
-  const [look, setLook] = useState<'soft' | 'blueprint' | 'sharp'>(() => {
-    const v = localStorage.getItem('destabet.look3d');
-    return v === 'blueprint' || v === 'sharp' ? v : 'soft';
-  });
-  const changeLook = (v: 'soft' | 'blueprint' | 'sharp') => { setLook(v); localStorage.setItem('destabet.look3d', v); };
-  const palette = look === 'soft' ? SOFT_COLORS : STATUS_COLORS;
+  const [cutaway, setCutaway] = useState<string | null>(null);
+  // Facade: shown when the model has the detailed facade (the building looks like the photos) and the floors stay one
+  // click away on the floor strip; a plain glass-box model hides it. A person's own choice is remembered on the device.
+  const [hideShellPref, setHideShellPref] = useState<boolean | null>(() => { try { const v = localStorage.getItem(FACADE_KEY); return v === null ? null : v === '1'; } catch { return null; } });
+  const [hasFacade, setHasFacade] = useState(false);
+  const hideShell = hideShellPref ?? !hasFacade;
+  const setHideShell = (v: boolean, remember = false) => { setHideShellPref(v); if (remember) try { localStorage.setItem(FACADE_KEY, v ? '1' : '0'); } catch { /* private mode */ } };
   const [geometrySource, setGeometrySource] = useState('cad');
   const [dialog, setDialog] = useState<{ kind: 'rent' | 'bill'; tenant: Tenant } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // own key: 'destabet.look' is the app's Look (theme, buttons …) and must not be overwritten by the 3D look
+  const [look, setLookState] = useState<Look>(() => { try { const v = localStorage.getItem('destabet.look3d'); return LOOKS.some((l) => l.id === v) ? v as Look : 'soft'; } catch { return 'soft'; } });
+  const setLook = (l: Look) => { setLookState(l); try { localStorage.setItem('destabet.look3d', l); } catch { /* private mode */ } };
   // 3D map editing (merged units, closed alleys, corridor shelves)
   const map = useLoad(() => buildingApi<MapData>('/map'), []);
   const [mapData, setMapData] = useState<MapData | null>(null);
   const units = useLoad(() => (canEdit ? api<UnitRow[]>('/units') : Promise.resolve([] as UnitRow[])), [canEdit]);
   const [editing, setEditing] = useState(canEdit && !!editUnit);
   const [tool, setTool] = useState<Tool>('link');
-  const [planView, setPlanView] = useState(true);   // flat floor plan while drawing (pick B)
   const [unitId, setUnitId] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [drawFloor, setDrawFloor] = useState('');
   const [modelUnits, setModelUnits] = useState<string[]>([]);
-  const [surroundUrl, setSurroundUrl] = useState<string | null>(null);
-  const [showSurround, setShowSurround] = useState(true);
-  useEffect(() => { // Sculta-made ground layer (roads, parking, green) from OpenStreetMap, if this building has one
-    const u = model.data?.url;
-    if (!u) return;
-    const su = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_surroundings.glb');
-    if (su === u) return;
-    fetch(su, { method: 'HEAD' }).then((r) => { if (r.ok) setSurroundUrl(su); }).catch(() => {});
-  }, [model.data?.url]);
-  const [detailUrl, setDetailUrl] = useState<string | null>(null);
-  useEffect(() => { // Sculta-made facade details (e.g. the white wing on the tower's left), if this building has them
-    const u = model.data?.url;
-    if (!u) return;
-    const du = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_details.glb');
-    if (du === u) return;
-    fetch(du, { method: 'HEAD' }).then((r) => { if (r.ok) setDetailUrl(du); }).catch(() => {});
-  }, [model.data?.url]);
+  const [snap, setSnap] = useState(0.5);                       // corners snap to this many metres (0 = off)
+  const [drawHow, setDrawHow] = useState<DrawHow>('corners');  // click corners, or one corner + typed width × depth
+  const [size, setSize] = useState({ w: 3, d: 4 });
   useEffect(() => { if (map.data) setMapData(map.data); }, [map.data]);
   useEffect(() => { // preselect the unit sent from the Units page
     if (editUnit && units.data && !unitId) { const u = units.data.find((x) => x.unitNumber === editUnit); if (u) setUnitId(u.id); }
@@ -84,36 +74,50 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const drawing = editing && tool !== 'link' && tool !== 'erase';
   const erasing = editing && tool === 'erase';
   const pencilHeld = useRef(false);
+  useEffect(() => {
+    if (focusFloor === undefined) return;
+    setCutaway(focusFloor);
+    setPick(focusFloor ? { kind: 'floor', floorKey: focusFloor } : null);
+  }, [focusFloor]);
+  const chooseFloor = (k: string | null) => { setCutaway(k); setPick(k ? { kind: 'floor', floorKey: k } : null); onFloorChange?.(k); };
+  const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorRank(b.floorKey) - floorRank(a.floorKey));
   function addPoint(p: FloorPoint) {
     if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
     setErr(null);
-    const sx = Math.round(p.x), sz = Math.round(p.z);   // snap to the 1 m plan grid
-    if (tool === 'rect') {   // first corner, then the opposite corner → rectangle
+    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
+    const pt: [number, number] = [Number(sn(p.x).toFixed(2)), Number(sn(p.z).toFixed(2))];
+    if (tool === 'rect') { // first corner, then the opposite corner → rectangle
       setDraft((d) => {
         if (d && d.floorKey === p.floorKey && d.points.length === 1) {
           const [x1, z1] = d.points[0];
-          if (x1 === sx && z1 === sz) return d;
-          const xa = Math.min(x1, sx), xb = Math.max(x1, sx), za = Math.min(z1, sz), zb = Math.max(z1, sz);
+          if (x1 === pt[0] && z1 === pt[1]) return d;
+          const xa = Math.min(x1, pt[0]), xb = Math.max(x1, pt[0]), za = Math.min(z1, pt[1]), zb = Math.max(z1, pt[1]);
           return { ...d, points: [[xa, za], [xb, za], [xb, zb], [xa, zb]] };
         }
-        return { floorKey: p.floorKey, points: [[sx, sz]], baseY: p.slabTop, height: 3 };
+        return { floorKey: p.floorKey, points: [pt], baseY: p.slabTop, height: 3 };
       });
       return;
     }
-    setDraft((d) => d && d.floorKey === p.floorKey ? { ...d, points: [...d.points, [sx, sz]] }
-      : { floorKey: p.floorKey, points: [[sx, sz]], baseY: p.slabTop, height: 3 });
+    if (drawHow === 'size') { // one corner + typed sizes
+      setDraft((d) => ({ floorKey: p.floorKey, points: rectFrom(pt, size.w, size.d), baseY: p.slabTop, height: d?.height ?? 3 }));
+      return;
+    }
+    setDraft((d) => d && d.floorKey === p.floorKey ? { ...d, points: [...d.points, pt] }
+      : { floorKey: p.floorKey, points: [pt], baseY: p.slabTop, height: 3 });
   }
   function pencilDown(p: FloorPoint) {
     if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
     setErr(null); pencilHeld.current = true;
-    setDraft({ floorKey: p.floorKey, points: [[Math.round(p.x), Math.round(p.z)]], baseY: p.slabTop, height: 3 });
+    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
+    setDraft({ floorKey: p.floorKey, points: [[Number(sn(p.x).toFixed(2)), Number(sn(p.z).toFixed(2))]], baseY: p.slabTop, height: 3 });
   }
   function pencilMove(p: FloorPoint) {
     if (!pencilHeld.current) return;
+    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
     setDraft((d) => {
       if (!d || d.floorKey !== p.floorKey) return d;
       const [lx, lz] = d.points[d.points.length - 1];
-      const sx = Math.round(p.x), sz = Math.round(p.z);
+      const sx = Number(sn(p.x).toFixed(2)), sz = Number(sn(p.z).toFixed(2));
       if (sx === lx && sz === lz) return d;
       if (d.points.length > 1 && Math.hypot(sx - lx, sz - lz) < 1) return d;
       return { ...d, points: [...d.points, [sx, sz]] };
@@ -132,11 +136,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     }
     setPick(p);
   }
-  useEffect(() => { if (drawing && drawFloor) { setCutaway(drawFloor); setHideShell(true); } }, [drawing, drawFloor]);
-  // rough models: show the facade by default; a floor cut needs the facade hidden (the user can still tick the box)
-  useEffect(() => {
-    if (geometrySource === 'rough' && !shellTouched.current) setHideShell(!!cutaway);
-  }, [cutaway, geometrySource]);
+  useEffect(() => { if (drawing && drawFloor) { setCutaway(drawFloor); setHideShellPref(true); } }, [drawing, drawFloor]);
 
   useEffect(() => { // live-ish status: refresh every 60 s
     const t = setInterval(statusMap.reload, 60_000);
@@ -163,18 +163,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     <section className="viewer">
       <div className="toolbar">
         <h2>{title}</h2>
-        <select value={cutaway ?? ''} onChange={(e) => setCutaway(e.target.value || null)}>
-          <option value="">All floors</option>
-          {floors.data?.map((f) => <option key={f.id} value={f.floorKey}>Up to {f.name}</option>)}
-        </select>
-        <label className="check"><input type="checkbox" checked={hideShell} onChange={(e) => { shellTouched.current = true; setHideShell(e.target.checked); }} /> Hide facade</label>
-        {surroundUrl && <label className="check"><input type="checkbox" checked={showSurround} onChange={(e) => setShowSurround(e.target.checked)} /> Surroundings</label>}
-        {surroundUrl && showSurround && <span className="muted" style={{ fontSize: 11 }}>Map © OpenStreetMap contributors (ODbL)</span>}
-        <select value={look} onChange={(e) => changeLook(e.target.value as 'soft' | 'blueprint' | 'sharp')} aria-label="3D look">
-          <option value="soft">Look: Soft</option>
-          <option value="blueprint">Look: Blueprint</option>
-          <option value="sharp">Look: Sharp</option>
-        </select>
+        <label className="check"><input type="checkbox" checked={hideShell} onChange={(e) => setHideShell(e.target.checked, true)} /> Hide facade</label>
         {canEdit && <button className={editing ? 'active' : 'secondary'} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); }}>
           {editing ? 'Done editing' : 'Edit 3D map'}</button>}
         {(geometrySource === 'rough' || model.data?.geometrySource === 'rough') && (
@@ -182,43 +171,51 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
             Approximate layout (not measured)
           </span>
         )}
-        <span className="legend">{Object.entries(palette).map(([k, c]) => <span key={k}><i style={{ background: c }} />{k.replace(/_/g, ' ')}</span>)}</span>
+        <select value={look} onChange={(e) => setLook(e.target.value as Look)} aria-label="3D look">{LOOKS.map((l) => <option key={l.id} value={l.id}>Look: {l.label}</option>)}</select>
+        <span className="legend">{Object.entries(STATUS_COLORS).map(([k, c]) => <span key={k}><i style={{ background: lookColor(c, look, k) }} />{k.replace(/_/g, ' ')}</span>)}</span>
       </div>
       <ErrorBox error={model.error ?? statusMap.error ?? err} />
       <div className="viewer-body">
-        <div className="canvas-wrap" style={look === 'blueprint' ? { background: '#0e1a33' } : undefined}>
+        <div className="canvas-wrap" style={{ background: LOOKS.find((l) => l.id === look)?.bg }}>
           {model.data && (
             <ModelBoundary><Canvas camera={{ position: [30, 25, 30], fov: 45 }} dpr={[1, 2]} gl={{ antialias: true }}>
               <hemisphereLight args={['#ffffff', '#b9c2cf', 0.55]} />
               <ambientLight intensity={0.45} />
               <directionalLight position={[20, 40, 10]} intensity={1.2} />
-              <Suspense fallback={null}>
+              <Suspense fallback={<BarFallback />}>
                 <Bounds fit clip observe margin={1.2}>
                   <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
-                    palette={palette} look={look} planFloor={drawing && planView ? (drawFloor || null) : null}
-                    links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
+                    look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
                     onFloorPoint={drawing && tool !== 'pencil' ? addPoint : undefined}
                     onFloorPointerDown={drawing && tool === 'pencil' ? pencilDown : undefined}
                     onFloorPointerMove={drawing && tool === 'pencil' ? pencilMove : undefined}
                     onFloorPointerUp={drawing && tool === 'pencil' ? pencilUp : undefined}
-                    onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); }} />
+                    onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
                 </Bounds>
               </Suspense>
-              {surroundUrl && showSurround && (
-                <Suspense fallback={null}><Surroundings url={surroundUrl} /></Suspense>
-              )}
-              {detailUrl && !hideShell && (
-                <Suspense fallback={null}><Surroundings url={detailUrl} /></Suspense>
-              )}
               <OrbitControls makeDefault />
             </Canvas></ModelBoundary>
+          )}
+          {/* quiet floor strip: every floor one click away, with the facade on (the building is cut at that floor) or off */}
+          {stripFloors.length > 0 && !drawing && (
+            <nav className="floor-strip" aria-label="Floors">
+              <button className={`all ${cutaway === null ? 'on' : ''}`} aria-pressed={cutaway === null} title="Whole building" onClick={() => chooseFloor(null)}>All</button>
+              <hr />
+              {stripFloors.map((f) => (
+                <button key={f.id} className={cutaway === f.floorKey ? 'on' : ''} aria-pressed={cutaway === f.floorKey} title={f.name}
+                  onClick={() => chooseFloor(cutaway === f.floorKey ? null : f.floorKey)}>{floorLabel(f.floorKey)}</button>
+              ))}
+            </nav>
+          )}
+          {cutaway !== null && !drawing && (
+            <div className="floor-hint">{stripFloors.find((f) => f.floorKey === cutaway)?.name ?? cutaway}{hideShell ? '' : ' · cut through the facade'} · click a unit</div>
           )}
         </div>
         <aside className="panel">
           {editing && mapData && units.data ? (
             <MapEditor units={units.data} map={mapData} modelUnits={modelUnits} pick={pick} tool={tool} setTool={setTool}
               unitId={unitId} setUnitId={setUnitId} draft={draft} setDraft={setDraft} drawFloor={drawFloor} setDrawFloor={setDrawFloor}
-              planView={planView} setPlanView={setPlanView}
+              snap={snap} setSnap={setSnap} drawHow={drawHow} setDrawHow={setDrawHow} size={size} setSize={setSize}
               floors={floors.data ?? []} onChanged={(m) => { setMapData(m); statusMap.reload(); }} />
           ) : <>
           {!pick && <p className="muted">Click a unit or a floor slab.</p>}

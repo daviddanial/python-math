@@ -46,11 +46,11 @@ export function Penalties() {
       <CardTable>
         <thead><tr><th>Tenant</th><th>Unit</th><th>Amount</th><th>Negotiated</th><th>Status</th><th>Description</th><th>Actions</th></tr></thead>
         <tbody>
-          {data?.length === 0 && <tr><td colSpan={7} className="muted">No results found</td></tr>}
+          {data?.length === 0 && <tr className="group"><td colSpan={7} className="muted">No results found</td></tr>}
           {data?.map((p) => (
             <tr key={p.id}>
               <td>{p.tenantName}</td><td>{p.unitNumber}</td><td>{etb(p.amount)}</td><td>{p.negotiatedAmount === null ? '—' : etb(p.negotiatedAmount)}</td>
-              <td><Badge value={p.status} /></td><td>{p.description}</td>
+              <td className="key"><Badge value={p.status} /></td><td>{p.description}</td>
               <td className="actions">{(NEXT[p.status] ?? []).map((a) => <button key={a} className="link" onClick={() => act(p, a)}>{a}</button>)}</td>
             </tr>
           ))}

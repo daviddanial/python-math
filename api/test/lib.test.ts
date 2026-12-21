@@ -96,10 +96,16 @@ describe('SMS reminders', () => {
     expect(plan(-1)[0].dedupeKey).not.toBe(plan(-8)[0].dedupeKey);
     expect(plan(null)).toEqual([]);
   });
-  it('repeat late payers get the same friendly reminder (pick: friendly for everyone)', () => {
-    const p = plan(3, 2)[0];
-    expect(p.kind).toBe('before');
-    expect(p.body).not.toContain('WARNING');
+  it('repeat late payers: friendly reminder by default, the warning only when turned on', () => {
+    expect(plan(3, 2)[0].kind).toBe('before');
+    const p = planReminders([{ ...base, leaseId: 1, unitNumber: '012', rentDays: 3 }], new Map([[1, 2]]), { ...s, warnRepeat: true }, '2026-12-17', { name: 'Mall', phone: '' })[0];
+    expect(p.kind).toBe('repeat');
+    expect(p.body).toContain('paid late 2 times');
+  });
+  it('default texts are Amharic + English, with each calendar in its own language', () => {
+    const b = plan(3)[0].body;
+    expect(b).toContain('ውድ Hana፣ የሱቅ 012 ኪራይ ብር 25,000 እስከ 11 ታኅሣሥ 2019 ይከፈላል።');
+    expect(b).toContain('is due on 20 Dec 2026. Mall 0911000000');
   });
   it('two units of one tenant due the same day → one SMS with both units and the sum', () => {
     const p = plan(0, 0, [{ ...base, leaseId: 2, unitNumber: '013', rent: 5000, rentDays: 0 }]);
@@ -109,7 +115,7 @@ describe('SMS reminders', () => {
     expect(p[0].leaseIds).toEqual([1, 2]);
   });
   it('shows the due date in both calendars', () => {
-    expect(plan(0)[0].body).toContain('17 Dec 2026 (8 ታኅሣሥ 2019)');
+    expect(planReminders([{ ...base, leaseId: 1, unitNumber: '012', rentDays: 0 }], new Map(), { ...s, tplDue: 'Due {due}' }, '2026-12-17', { name: 'M', phone: '' })[0].body).toBe('Due 17 Dec 2026 (8 ታኅሣሥ 2019)');
   });
   it('http gateway posts JSON with the token; errors carry the gateway answer', async () => {
     const got: { auth?: string; body: string }[] = [];

@@ -234,6 +234,8 @@ run('API against seeded database', () => {
     const o = (await app.inject({ method: 'GET', url: '/api/v1/visitor/overview', headers: vh })).json();
     expect(o.company).toMatchObject({ name: 'Desta bet', contactPhone: '0911000000' });
     expect(o.units).toHaveLength(13);
+    expect(o.company.showRent).toBe(false);
+    expect(o.units.every((u: { rentWithVat: number | null }) => u.rentWithVat === null)).toBe(true); // "Call for price" by default
     for (const u of o.units) if (!u.available) expect(u.rentWithVat).toBeNull();
     const text = JSON.stringify(o);
     for (const secret of ['Bereket', '0939633789', 'Mimi', 'tenant']) expect(text).not.toContain(secret);
@@ -341,6 +343,220 @@ run('API against seeded database', () => {
     expect((await post(`/api/v1/sms/${msgs[0].id}/cancel`, {})).statusCode).toBe(200);
     const gate = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'gate1', password: 'gate-password-1' } });
     expect((await app.inject({ method: 'GET', url: '/api/v1/sms/messages', headers: { authorization: `Bearer ${gate.json().token}` } })).statusCode).toBe(403);
+  });
+
+  it('UI picks: login 3D slide, rent on the QR page, dashboard floors', async () => {
+    await post('/api/v1/buildings/destabet/model', { url: '/models/destabet_v1.glb', version: 1, sha256: 'a'.repeat(64), bytes: 1000 });
+    const br2 = (await app.inject({ method: 'GET', url: '/api/v1/public/branding' })).json();
+    expect(br2.model).toMatchObject({ url: '/models/destabet_v1.glb', map: { links: expect.any(Array), shapes: expect.any(Array) } });
+    expect(JSON.stringify(br2)).not.toMatch(/Bereket|Mimi|status|rentDays/);
+    const prof = { tagline: 'Shops for rent', contactPhone: '0911000000', contactNote: null };
+    await app.inject({ method: 'PUT', url: '/api/v1/settings/profile', headers: auth(), payload: { ...prof, loginShow3d: false, visitorShowRent: true } });
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/branding' })).json().model).toBeNull();
+    expect((await get('/api/v1/settings/profile')).json()).toMatchObject({ loginShow3d: false, visitorShowRent: true });
+    const qr = (await post('/api/v1/qr-access', { label: 'Rent test' })).json();
+    const vt = (await app.inject({ method: 'POST', url: '/api/v1/auth/qr', payload: { token: qr.token } })).json().token;
+    const o = (await app.inject({ method: 'GET', url: '/api/v1/visitor/overview', headers: { authorization: `Bearer ${vt}` } })).json();
+    expect(o.company.showRent).toBe(true);
+    for (const u of o.units) expect(u.rentWithVat === null).toBe(!u.available);
+    await app.inject({ method: 'PUT', url: '/api/v1/settings/profile', headers: auth(), payload: prof });
+    const d = (await get('/api/v1/dashboard')).json();
+    expect(d.floors.map((f: { floorKey: string }) => f.floorKey)).toEqual(['ground', '1', '2', '3', '4']);
+    const sum = d.floors.reduce((a: number, f: { total: number }) => a + f.total, 0);
+    expect(sum).toBe(d.units.total);
+    const f = d.floors[0];
+    expect(f.rented + f.late + f.free + f.maintenance).toBe(f.total);
+  });
+
+  // ---------------- December 2026 list: parking names, bills at the start, documents, old-system modules, reports, look
+  const loginAs = async (username: string, role: string) => {
+    await post('/api/v1/users', { username, fullName: username, password: `${username}-password-1`, role });
+    const r = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username, password: `${username}-password-1` } });
+    return { authorization: `Bearer ${r.json().token}` };
+  };
+
+  it('parking: the gate sees the tenant name and unit (lookup, pay screen, receipt, lists)', async () => {
+    const lk = (await get('/api/v1/parking/lookup?plate=aa-3-c777')).json();   // registered in the parking test above
+    expect(lk).toMatchObject({ registered: true, plate: 'AA-3-C777', tenantName: 'Bereket Dechasa', tenantUnits: '204', passValid: true, onParking: null });
+    expect((await get('/api/v1/parking/lookup?plate=zz-9-9999')).json()).toMatchObject({ registered: false, plate: 'ZZ-9-9999' });
+    const s = (await post('/api/v1/parking', { plate: 'AA-3-C777' })).json();
+    expect((await get('/api/v1/parking/lookup?plate=AA-3-C777')).json().onParking.id).toBe(s.id);
+    expect((await get(`/api/v1/parking/${s.id}/fee`)).json()).toMatchObject({ plate: 'AA-3-C777', carName: 'Corolla', tenantName: 'Bereket Dechasa', tenantUnits: '204' });
+    const open = (await get('/api/v1/parking?status=on_parking')).json();
+    expect(open.find((x: { id: number }) => x.id === s.id).tenantUnits).toBe('204');
+    expect((await post(`/api/v1/parking/${s.id}/exit`, {})).json()).toMatchObject({ tenantName: 'Bereket Dechasa', tenantUnits: '204', plate: 'AA-3-C777' });
+    const t = (await get('/api/v1/tenants?search=Bereket')).json()[0];
+    expect(t.plates).toEqual(['AA-3-C777']);
+    const vs = (await get(`/api/v1/parking/vehicles?tenantId=${t.id}`)).json();
+    expect(vs.map((v: { plate: string; tenantUnits: string }) => [v.plate, v.tenantUnits])).toEqual([['AA-3-C777', '204']]);
+  });
+
+  it('bill amounts: set per type when renting starts, quote the next bill, still editable', async () => {
+    const f4 = (await get('/api/v1/floors')).json().find((f: { name: string }) => f.name === 'Floor 4');
+    const u = (await post('/api/v1/units', { floorId: f4.id, unitNumber: '401', rentGross: 9000 })).json();
+    const r = await post('/api/v1/tenants', { accountType: 'new', fullName: 'Selam Bekele', phone: '0911223344', unitId: u.id, rentGross: 9000,
+      startDate: '2026-01-01', endDate: '2027-12-31',
+      bills: [{ type: 'service', monthly: 500 }, { type: 'electricity', monthly: 1200.5 }, { type: 'other', monthly: 100, note: 'generator' }] });
+    expect(r.statusCode).toBe(201);
+    expect(r.json().billAmount).toBe(1800.5);
+    const { leaseId, tenantId } = r.json();
+    const lease = (await get(`/api/v1/tenants/${tenantId}`)).json().leases[0];
+    expect(lease.billAmount).toBe(1800.5);
+    expect(lease.bills).toEqual([{ type: 'electricity', monthly: 1200.5, note: null }, { type: 'other', monthly: 100, note: 'generator' },
+      { type: 'service', monthly: 500, note: null }]);
+    const q = (await get(`/api/v1/leases/${leaseId}/bill-quote?type=electricity&months=2`)).json();
+    expect(q).toMatchObject({ monthly: 1200.5, from: '2026-01-01', to: '2026-02-28', months: 2, amountDue: 2401, paidThrough: null });
+    expect((await post(`/api/v1/leases/${leaseId}/bill-payments`, { billType: 'electricity', periodFrom: q.from, periodTo: q.to, amountPaid: q.amountDue, method: 'cash' })).statusCode).toBe(201);
+    expect((await get(`/api/v1/leases/${leaseId}/bill-quote?type=electricity`)).json()).toMatchObject({ from: '2026-03-01', paidThrough: '2026-02-28' });
+    expect((await get(`/api/v1/leases/${leaseId}/bill-quote?type=water`)).json()).toMatchObject({ monthly: null, amountDue: null });
+    expect((await patch(`/api/v1/leases/${leaseId}`, { bills: [{ type: 'water', monthly: 1 }, { type: 'water', monthly: 2 }] })).statusCode).toBe(400);
+    expect((await patch(`/api/v1/leases/${leaseId}`, { bills: [{ type: 'water', monthly: 300 }, { type: 'service', monthly: 500 }] })).json().bill_amount).toBe(800);
+    // an older client's single "Bill Amount" still works and becomes one service line
+    expect((await patch(`/api/v1/leases/${leaseId}`, { billAmount: 650 })).json().bills).toEqual([{ type: 'service', monthly: 650, note: null }]);
+    await patch(`/api/v1/leases/${leaseId}`, { bills: [{ type: 'service', monthly: 500 }, { type: 'electricity', monthly: 1200.5 }] });
+  });
+
+  it('documents: uploaded when renting starts, listed, opened with the login, deleted; PDF or photos only', async () => {
+    const t = (await get('/api/v1/tenants?search=Selam')).json()[0];
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+    const up = await post(`/api/v1/tenants/${t.id}/documents`, { docType: 'contract', fileName: 'contract/401.pdf', dataBase64: pdf,
+      leaseId: t.leases[0].leaseId, expiresOn: '2027-12-31' });
+    expect(up.statusCode).toBe(201);
+    expect(up.json().fileName).toBe('contract_401.pdf');
+    expect((await post(`/api/v1/tenants/${t.id}/documents`, { docType: 'id_card', fileName: 'x.exe', dataBase64: Buffer.from('MZ\x90\x00\x03\x00').toString('base64') })).statusCode).toBe(415);
+    expect((await post(`/api/v1/tenants/${t.id}/documents`, { docType: 'passport', fileName: 'a.pdf', dataBase64: pdf })).statusCode).toBe(400);
+    const list = (await get(`/api/v1/tenants/${t.id}/documents`)).json();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ docType: 'contract', unitNumber: '401', contentType: 'application/pdf', expired: false });
+    expect(JSON.stringify(list)).not.toContain('PDF-1.4');
+    const f = await get(`/api/v1/documents/${list[0].id}/file`);
+    expect(f.headers['content-type']).toBe('application/pdf');
+    expect(f.headers['cache-control']).toBe('private, no-store');
+    expect(f.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+    expect((await get('/api/v1/tenants?search=Selam')).json()[0].documents).toBe(1);
+    const gate = { authorization: `Bearer ${(await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'gate1', password: 'gate-password-1' } })).json().token}` };
+    expect((await app.inject({ method: 'GET', url: `/api/v1/documents/${list[0].id}/file`, headers: gate })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: `/api/v1/tenants/${t.id}/documents`, headers: gate })).statusCode).toBe(403);
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const id2 = (await post(`/api/v1/tenants/${t.id}/documents`, { docType: 'id_card', fileName: 'kebele-id.png', dataBase64: png })).json().id;
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/documents/${id2}`, headers: auth() })).statusCode).toBe(204);
+    expect((await get(`/api/v1/tenants/${t.id}/documents`)).json()).toHaveLength(1);
+  });
+
+  it('money out: expenses, petty cash, purchases into the item register, government bills, roles', async () => {
+    const sup = (await post('/api/v1/suppliers', { name: 'Abebe Hardware', phone: '0911000111' })).json();
+    expect((await post('/api/v1/suppliers', { name: 'abebe hardware' })).statusCode).toBe(409);
+    expect((await post('/api/v1/petty-cash/topups', { toppedOn: '2026-12-01', amount: 2000, reference: 'CHQ-1' })).statusCode).toBe(201);
+    expect((await post('/api/v1/expenses', { spentOn: '2026-12-02', category: 'cleaning', description: 'Detergent', amount: 230, vat: 30, paidFrom: 'petty_cash', reference: 'R-77' })).statusCode).toBe(201);
+    expect((await post('/api/v1/expenses', { spentOn: '2026-12-03', category: 'security', description: 'Guard salary', amount: 6000, paidFrom: 'bank' })).statusCode).toBe(201);
+    expect((await post('/api/v1/expenses', { spentOn: '2026-12-03', category: 'security', description: 'VAT above amount', amount: 10, vat: 20 })).statusCode).toBe(400);
+    const pu = (await post('/api/v1/purchases', { purchasedOn: '2026-12-04', supplierId: sup.id, itemName: 'Fire extinguisher 6kg', category: 'safety',
+      quantity: 4, unitPrice: 2500, vat: 1500, paidFrom: 'bank', reference: 'FS-901', addToItems: true, itemCode: 'FE-01' })).json();
+    expect(pu.total).toBe(11500);
+    expect(pu.itemId).toBeGreaterThan(0);
+    expect((await post('/api/v1/purchases', { purchasedOn: '2026-12-05', itemName: 'Bulbs', quantity: 10, unitPrice: 50, paidFrom: 'petty_cash' })).statusCode).toBe(201);
+    expect((await get('/api/v1/petty-cash?from=2026-12-01&to=2026-12-31')).json()).toMatchObject({ opening: 0, totalIn: 2000, totalOut: 730, closing: 1270 });
+    expect((await get('/api/v1/petty-cash?from=2026-12-03&to=2026-12-31')).json()).toMatchObject({ opening: 1770, closing: 1270 });
+    const gb = (await post('/api/v1/govt-bills', { authority: 'electricity', accountNo: 'EEU-55', periodFrom: '2026-11-01', periodTo: '2026-11-30', amount: 15000, dueOn: '2026-12-10' })).json();
+    expect((await post(`/api/v1/govt-bills/${gb.id}/pay`, { paidOn: '2026-12-08', method: 'bank_transfer' })).statusCode).toBe(400);
+    expect((await post(`/api/v1/govt-bills/${gb.id}/pay`, { paidOn: '2026-12-08', method: 'bank_transfer', reference: 'TT-1' })).statusCode).toBe(200);
+    expect((await post(`/api/v1/govt-bills/${gb.id}/pay`, { paidOn: '2026-12-08', method: 'cash' })).statusCode).toBe(409);
+    const cash = await loginAs('cash1', 'collector');
+    expect((await app.inject({ method: 'POST', url: '/api/v1/expenses', headers: cash,
+      payload: { spentOn: '2026-12-03', category: 'fuel', description: 'x', amount: 1 } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/reports/expenses', headers: cash })).statusCode).toBe(403);
+    const ex = (await get('/api/v1/expenses?from=2026-12-01&to=2026-12-31')).json();
+    const v = await post(`/api/v1/expenses/${ex.find((e: { description: string }) => e.description === 'Guard salary').id}/void`, { reason: 'typed twice' });
+    expect(v.json()).toMatchObject({ voided: true });
+    await post('/api/v1/expenses', { spentOn: '2026-12-03', category: 'security', description: 'Guard salary', amount: 6000, paidFrom: 'bank' });
+  });
+
+  it('charges (meter top-up), items given and returned, maintenance books its cost once', async () => {
+    const t = (await get('/api/v1/tenants?search=Selam')).json()[0];
+    const leaseId = t.leases[0].leaseId;
+    const ch = (await post('/api/v1/charges', { leaseId, chargedOn: '2026-12-05', kind: 'meter_topup', meterNo: 'M-401', kwh: 300, token: '1234-5678', amount: 750 })).json();
+    expect((await get('/api/v1/tenants?search=Selam')).json()[0].leases[0].chargesUnpaid).toBe(750);
+    expect((await post(`/api/v1/charges/${ch.id}/pay`, { paidOn: '2026-12-06', method: 'telebirr' })).statusCode).toBe(400);
+    expect((await post(`/api/v1/charges/${ch.id}/pay`, { paidOn: '2026-12-06', method: 'telebirr', transactionId: 'TBX1' })).statusCode).toBe(200);
+    expect((await get('/api/v1/tenants?search=Selam')).json()[0].leases[0].chargesUnpaid).toBe(0);
+    const fe = (await get('/api/v1/items?search=FE-01')).json()[0];
+    expect(fe).toMatchObject({ name: 'Fire extinguisher 6kg', quantity: 4, available: 4, out: 0, supplier: 'Abebe Hardware' });
+    const a = (await post(`/api/v1/items/${fe.id}/assign`, { quantity: 3, tenantId: t.id, assignedOn: '2026-12-06' })).json();
+    expect((await post(`/api/v1/items/${fe.id}/assign`, { quantity: 2, staffName: 'Guard Kebede', assignedOn: '2026-12-06' })).statusCode).toBe(409);
+    expect((await post(`/api/v1/items/${fe.id}/assign`, { quantity: 1, assignedOn: '2026-12-06' })).statusCode).toBe(400);
+    expect((await get('/api/v1/items?search=FE-01')).json()[0]).toMatchObject({ available: 1, out: 3 });
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/items/${fe.id}`, headers: auth() })).statusCode).toBe(409);
+    expect((await post(`/api/v1/item-assignments/${a.id}/return`, { returnedOn: '2026-12-01', conditionIn: 'good' })).statusCode).toBe(400);
+    expect((await post(`/api/v1/item-assignments/${a.id}/return`, { returnedOn: '2026-12-10', conditionIn: 'good', returnQty: 2, note: 'one lost' })).json().returnQty).toBe(2);
+    expect((await get('/api/v1/items?search=FE-01')).json()[0]).toMatchObject({ quantity: 3, available: 3, out: 0 });
+    const unit = (await get('/api/v1/units?search=401')).json()[0];
+    const gate = { authorization: `Bearer ${(await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'gate1', password: 'gate-password-1' } })).json().token}` };
+    const m = await app.inject({ method: 'POST', url: '/api/v1/maintenance', headers: gate, payload: { title: 'Broken socket', unitId: unit.id, priority: 'high', reportedOn: '2026-12-07' } });
+    expect(m.statusCode).toBe(201);   // anyone on the staff can report a problem …
+    expect((await app.inject({ method: 'PATCH', url: `/api/v1/maintenance/${m.json().id}`, headers: gate, payload: { status: 'done' } })).statusCode).toBe(403);  // … the team fixes it
+    const done = (await patch(`/api/v1/maintenance/${m.json().id}`, { status: 'done', cost: 400, doneOn: '2026-12-08', tenantPays: true })).json();
+    expect(done.expenseId).toBeGreaterThan(0);
+    expect(done.chargeId).toBeGreaterThan(0);
+    expect((await patch(`/api/v1/maintenance/${m.json().id}`, { status: 'open' })).statusCode).toBe(409);
+    const again = (await patch(`/api/v1/maintenance/${m.json().id}`, { cost: 400 })).json();
+    expect(again.expenseId).toBe(done.expenseId);   // the cost is booked once
+    const lift = (await post('/api/v1/maintenance', { title: 'Shop door lock', unitId: unit.id, blocksUnit: true })).json();
+    expect((await get('/api/v1/units?search=401')).json()[0].status).toBe('under_maintenance');
+    await patch(`/api/v1/maintenance/${lift.id}`, { status: 'cancelled' });
+    expect((await get('/api/v1/units?search=401')).json()[0].status).not.toBe('under_maintenance');
+  });
+
+  it('reports: all 14 run; owners get rent minus the fee; the income statement adds up', async () => {
+    const list = (await get('/api/v1/reports')).json();
+    expect(list).toHaveLength(14);
+    for (const r of list) {
+      const res = await get(`/api/v1/reports/${r.key}?from=2026-01-01&to=2026-12-31`);
+      expect(res.statusCode, r.key).toBe(200);
+      expect(res.json().columns.length, r.key).toBeGreaterThan(1);
+      expect(res.json().purpose.length, r.key).toBeGreaterThan(30);
+    }
+    expect((await get('/api/v1/reports/nope')).statusCode).toBe(404);
+    expect((await get('/api/v1/reports/payments?from=2026-12-31&to=2026-12-01')).statusCode).toBe(400);
+    const unit = (await get('/api/v1/units?search=401')).json()[0];
+    const o = (await post('/api/v1/owners', { fullName: 'Ato Owner', feePercent: 10, tin: '0012345678' })).json();
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/owners/${o.id}/units`, headers: auth(), payload: { unitIds: [unit.id] } })).statusCode).toBe(200);
+    expect((await get('/api/v1/owners')).json().find((x: { id: number }) => x.id === o.id).units).toEqual([{ id: unit.id, unitNumber: '401' }]);
+    const t = (await get('/api/v1/tenants?search=Selam')).json()[0];
+    const q = (await get(`/api/v1/leases/${t.leases[0].leaseId}/rent-quote?months=1`)).json();
+    expect((await post(`/api/v1/leases/${t.leases[0].leaseId}/rent-payments`, { periodFrom: q.from, periodTo: q.to, amountPaid: q.amountDue, method: 'cash' })).statusCode).toBe(201);
+    const by = (await get(`/api/v1/reports/tenants-by-owner?ownerId=${o.id}&from=2026-01-01&to=2099-12-31`)).json();
+    expect(by.rows).toEqual([expect.objectContaining({ owner: 'Ato Owner', unit: '401', tenant: 'Selam Bekele', collected: 9000, fee: 900, toOwner: 8100 })]);
+    const is = (await get('/api/v1/reports/income-statement?from=2026-12-01&to=2026-12-31')).json();
+    const line = (n: string) => is.rows.find((r: { line: string }) => r.line === n)?.amount;
+    expect(line('Expenses: cleaning')).toBe(200);              // 230 paid − 30 VAT
+    expect(line('Expenses: security')).toBe(6000);             // the voided duplicate is not counted
+    expect(line('Government bill: Electricity (EEU)')).toBe(15000);
+    expect(line('Purchases (without VAT)')).toBe(10500);       // 10 000 + 500
+    expect(line('Prepaid meter top-ups bought for tenants')).toBe(750);
+    expect(line('Charges paid back by tenants')).toBe(750);
+    expect(line('Total income') - line('Total expenses')).toBeCloseTo(is.rows.at(-1).amount, 2);
+    const pay = (await get('/api/v1/reports/payments?from=2026-12-01&to=2026-12-31')).json();
+    expect(pay.rows.some((r: { what: string; transactionId: string }) => r.what === 'Charge: meter topup' && r.transactionId === 'TBX1')).toBe(true);
+    const ret = (await get('/api/v1/reports/returns?from=2026-12-01&to=2026-12-31')).json();
+    expect(ret.rows[0]).toMatchObject({ item: 'Fire extinguisher 6kg', given: 3, returned: 2, missing: 1 });
+    const gov = (await get('/api/v1/reports/govt-bills?from=2026-11-01&to=2026-11-30')).json();
+    expect(gov.summary.find((s: { label: string }) => s.label === 'Still to pay').value).toBe(0);
+  });
+
+  it('look: the admin picks the theme; every screen gets it with the branding', async () => {
+    const look = async () => (await app.inject({ method: 'GET', url: '/api/v1/public/branding' })).json().look;
+    // the owner's picks are the defaults: dash tags, compact tables
+    expect(await look()).toEqual({ theme: 'glass', buttonStyle: 'tonal', tagStyle: 'dash', density: 'compact' });
+    const put = (payload: object, headers = auth()) => app.inject({ method: 'PUT', url: '/api/v1/settings/look', headers, payload });
+    expect((await put({ theme: 'copper_night', buttonStyle: 'ghost', tagStyle: 'pill', density: 'comfy' })).statusCode).toBe(200);
+    expect(await look()).toEqual({ theme: 'copper_night', buttonStyle: 'ghost', tagStyle: 'pill', density: 'comfy' });
+    // an older app that sends only theme + buttons keeps the tag style and density
+    expect((await put({ theme: 'glass', buttonStyle: 'tonal' })).json()).toMatchObject({ tagStyle: 'pill', density: 'comfy' });
+    expect(await look()).toEqual({ theme: 'glass', buttonStyle: 'tonal', tagStyle: 'pill', density: 'comfy' });
+    expect((await put({ theme: 'pink', buttonStyle: 'ghost' })).statusCode).toBe(400);
+    expect((await put({ theme: 'glass', buttonStyle: 'ghost', tagStyle: 'neon' })).statusCode).toBe(400);
+    const cash = { authorization: `Bearer ${(await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'cash1', password: 'cash1-password-1' } })).json().token}` };
+    expect((await put({ theme: 'classic', buttonStyle: 'solid' }, cash)).statusCode).toBe(403);
   });
 
   it('calendar endpoint', async () => {

@@ -6,6 +6,7 @@ import { HttpError } from '../errors.js';
 import { addDays, monthsAndDays, rentDue, splitVat } from '../lib/money.js';
 import { isoToEth } from '../lib/ethcal.js';
 import { vatRate } from './property.js';
+import { BILL_TYPES } from './tenants.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD (Gregorian)');
 const method = z.enum(['cash', 'bank_transfer', 'cheque', 'telebirr', 'cbe_birr', 'other_mobile_money', 'card', 'other']);
@@ -102,6 +103,28 @@ export function paymentRoutes(app: FastifyInstance, db: Db) {
       await audit(tx, req.user.sub, 'rent_payment', id, 'void', undefined, { reason });
       return { id, voided: true };
     });
+  });
+
+  // Pre-fills the Bill form from the monthly amounts set at the start: next period of this bill type and the amount due.
+  app.get('/api/v1/leases/:id/bill-quote', { preHandler: allow(ROLES.read) }, async (req) => {
+    const { id } = z.object({ id: z.coerce.number().int() }).parse(req.params);
+    const q = z.object({ type: z.enum(BILL_TYPES).default('service'), months: z.coerce.number().int().min(1).max(24).default(1), to: isoDate.optional() }).parse(req.query);
+    const lease = await loadLease(db, id, req.user.companyId);
+    const line = (await db.query(`SELECT monthly, note FROM lease_bill_amount WHERE lease_id = $1 AND bill_type = $2`, [id, q.type])).rows[0] ?? null;
+    const paid: string | null = (await db.query(
+      `SELECT max(period_to) AS t FROM bill_payment WHERE lease_id = $1 AND bill_type = $2 AND voided_at IS NULL`, [id, q.type])).rows[0].t;
+    const from = paid ? addDays(paid, 1) : lease.start_date;
+    let to = q.to;
+    if (!to) {
+      const d = new Date(from + 'T00:00:00Z');
+      d.setUTCMonth(d.getUTCMonth() + q.months);
+      to = addDays(d.toISOString().slice(0, 10), -1);
+    }
+    if (to < from) throw new HttpError(400, 'validation', 'End date is before the next unpaid day');
+    const due = line ? rentDue(Number(line.monthly), from, to) : { ...monthsAndDays(from, to), amountDue: null };
+    return { type: q.type, monthly: line ? Number(line.monthly) : null, note: line?.note ?? null, paidThrough: paid, from, to,
+             months: due.months, days: due.days, paidDays: due.paidDays, amountDue: due.amountDue,
+             leaseEnd: lease.end_date, exceedsLease: to > lease.end_date };
   });
 
   // Add Tenant Payments (bills)

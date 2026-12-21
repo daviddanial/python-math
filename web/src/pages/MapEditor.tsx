@@ -6,6 +6,12 @@ import { ErrorBox } from '../ui';
 export interface MapData { links: MapLink[]; shapes: MapShape[] }
 export interface UnitRow { id: string; unitNumber: string; floorKey: string; floorName: string }
 export type Tool = 'link' | 'draw' | 'rect' | 'pencil' | 'erase';
+export type DrawHow = 'corners' | 'size';
+/** Rectangle from one corner and typed sizes (negative = the other direction). */
+export function rectFrom([x, z]: [number, number], w: number, d: number): [number, number][] {
+  const r = (v: number) => Math.round(v * 100) / 100;
+  return [[x, z], [r(x + w), z], [r(x + w), r(z + d)], [x, r(z + d)]];
+}
 
 const KINDS = { room: { label: 'Shop / room', height: 3 }, shelf: { label: 'Shelf in a corridor', height: 1.8 }, area: { label: 'Extra floor area', height: 0.1 } } as const;
 type Kind = keyof typeof KINDS;
@@ -23,17 +29,16 @@ export function scalePoints(p: [number, number][], f: number): [number, number][
 
 /** Show which units are on the 3D map, link model pieces to units (merge / hide), draw new shapes. */
 export function MapEditor({ units, map, modelUnits, pick, tool, setTool, unitId, setUnitId, draft, setDraft, drawFloor, setDrawFloor,
-  floors, onChanged, planView, setPlanView }: {
+  floors, onChanged, snap, setSnap, drawHow, setDrawHow, size, setSize }: {
+  snap: number; setSnap: (n: number) => void; drawHow: DrawHow; setDrawHow: (h: DrawHow) => void;
+  size: { w: number; d: number }; setSize: (s: { w: number; d: number }) => void;
   units: UnitRow[]; map: MapData; modelUnits: string[]; pick: Pick | null;
   tool: Tool; setTool: (t: Tool) => void; unitId: string; setUnitId: (id: string) => void;
   draft: Draft | null; setDraft: (d: Draft | null) => void; drawFloor: string; setDrawFloor: (k: string) => void;
   floors: { floorKey: string; name: string }[]; onChanged: (m: MapData) => void;
-  planView: boolean; setPlanView: (v: boolean) => void;
 }) {
   const [kind, setKind] = useState<Kind>('room');
   const [scale, setScale] = useState(100);
-  const [rw, setRw] = useState('');
-  const [rd, setRd] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const unit = units.find((u) => u.id === unitId) ?? null;
@@ -118,23 +123,31 @@ export function MapEditor({ units, map, modelUnits, pick, tool, setTool, unitId,
                 {(Object.keys(KINDS) as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
               </select></label>
           </div>
-          <p className="muted">{!drawFloor ? 'Choose the floor first: the floors above it are hidden so you can click on it.'
-            : tool === 'rect' ? 'Rectangle: click one corner, then the opposite corner on the floor (snaps to the 1 m grid).'
-            : tool === 'pencil' ? 'Pencil: press and drag on the floor to draw freely (snaps to the 1 m grid).'
-            : planView ? 'Flat floor plan: click the corners on the floor (they snap to the 1 m grid), one after another (at least 3).'
-            : 'Click the corners on the floor, one after another (at least 3). The yellow shape follows your clicks.'}</p>
-          <label className="check"><input type="checkbox" checked={planView} onChange={(e) => setPlanView(e.target.checked)} /> Flat floor plan from above (1 m grid, snaps)</label>
+          <div className="row">
+            <label className="field"><span>How</span>
+              <select value={drawHow} onChange={(e) => { setDrawHow(e.target.value as DrawHow); setDraft(null); }}>
+                <option value="corners">Click the corners</option><option value="size">One corner + type the sizes</option>
+              </select></label>
+            <label className="field"><span>Snap to</span>
+              <select value={snap} onChange={(e) => setSnap(Number(e.target.value))}>
+                <option value={0}>off</option><option value={0.25}>0.25 m</option><option value={0.5}>0.5 m</option><option value={1}>1 m</option>
+              </select></label>
+          </div>
+          {drawHow === 'size' && (
+            <div className="row">
+              <label className="field"><span>Width (m, along the grid →)</span><input type="number" step="0.1" value={size.w}
+                onChange={(e) => { const w = Number(e.target.value) || 0; setSize({ ...size, w }); if (draft?.points[0]) setDraft({ ...draft, points: rectFrom(draft.points[0], w, size.d) }); }} /></label>
+              <label className="field"><span>Depth (m, ↓)</span><input type="number" step="0.1" value={size.d}
+                onChange={(e) => { const d = Number(e.target.value) || 0; setSize({ ...size, d }); if (draft?.points[0]) setDraft({ ...draft, points: rectFrom(draft.points[0], size.w, d) }); }} /></label>
+            </div>
+          )}
+          <p className="muted">{!drawFloor ? 'Choose the floor first: the view turns flat, seen from above, with a 1 m grid.'
+            : tool === 'rect' ? 'Rectangle: click one corner, then the opposite corner on the plan (snaps to the grid).'
+            : tool === 'pencil' ? 'Pencil: press and drag on the plan to draw freely (snaps to the grid).'
+            : drawHow === 'size' ? 'Click one corner on the plan; the shape uses the width and depth above (minus = the other way).'
+            : 'Click the corners on the plan, one after another (at least 3). Corners snap to the grid.'}</p>
           {draft && (
             <>
-              <div className="row">
-                <label className="field"><span>Width (m)</span><input type="number" min="0.5" step="0.5" value={rw} onChange={(e) => setRw(e.target.value)} /></label>
-                <label className="field"><span>Depth (m)</span><input type="number" min="0.5" step="0.5" value={rd} onChange={(e) => setRd(e.target.value)} /></label>
-                <button className="secondary" disabled={!draft.points.length || !(Number(rw) > 0) || !(Number(rd) > 0)} onClick={() => {
-                  const [x, z] = draft.points[draft.points.length - 1];
-                  const w = Number(rw), d = Number(rd);
-                  setDraft({ ...draft, points: [[x, z], [x + w, z], [x + w, z + d], [x, z + d]] });
-                }}>Make rectangle (w × d)</button>
-              </div>
               <div className="row">
                 <label className="field"><span>Height (m)</span><input type="number" min="0.05" max="20" step="0.1" value={draft.height}
                   onChange={(e) => setDraft({ ...draft, height: Math.max(0.05, Number(e.target.value) || 0.05) })} /></label>

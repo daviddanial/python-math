@@ -33,19 +33,22 @@ export function publicRoutes(app: FastifyInstance, db: Db, companyCode: string) 
   app.get('/api/v1/public/branding', async () => {
     const cid = await companyIdByCode(db, companyCode);
     const c = (await db.query(
-      `SELECT c.name, p.tagline FROM company c LEFT JOIN company_profile p ON p.company_id = c.id WHERE c.id = $1`, [cid])).rows[0];
-    const b = (await db.query(`SELECT code, name FROM building WHERE company_id = $1 ORDER BY (code = $2) DESC, code LIMIT 1`, [cid, DEFAULT_BUILDING])).rows[0];
+      `SELECT c.name, p.tagline, COALESCE(p.login_show_3d, true) AS "show3d", COALESCE(p.theme, 'glass') AS theme,
+              COALESCE(p.button_style, 'tonal') AS "buttonStyle",
+              COALESCE(p.tag_style, 'dash') AS "tagStyle", COALESCE(p.density, 'compact') AS density
+         FROM company c LEFT JOIN company_profile p ON p.company_id = c.id WHERE c.id = $1`, [cid])).rows[0];
+    const b = (await db.query(`SELECT id, code, name FROM building WHERE company_id = $1 ORDER BY (code = $2) DESC, code LIMIT 1`, [cid, DEFAULT_BUILDING])).rows[0];
+    // One login slide is the 3D building: shape only (merged/hidden pieces, drawn shapes), no status colours, nothing personal.
+    const m = b && c.show3d ? (await db.query(
+      `SELECT url, geometry_source AS "geometrySource" FROM model_asset WHERE building_id = $1 AND is_active`, [b.id])).rows[0] : null;
     const photos = (await db.query(
       `SELECT position, caption, extract(epoch FROM updated_at)::bigint AS v FROM login_photo WHERE company_id = $1 ORDER BY position`, [cid])).rows;
-    const model = (await db.query(
-      `SELECT m.url, COALESCE(m.geometry_source, 'cad') AS "geometrySource" FROM model_asset m
-         JOIN building b ON b.id = m.building_id
-        WHERE b.company_id = $1 AND m.is_active ORDER BY m.version DESC LIMIT 1`, [cid])).rows[0] ?? null;
     return {
       company: { name: c.name, tagline: c.tagline ?? null },
+      look: { theme: c.theme, buttonStyle: c.buttonStyle, tagStyle: c.tagStyle, density: c.density },   // Settings → Look
       building: b ? { code: b.code, name: b.name } : null,
+      model: m ? { ...m, map: await loadMap(db, b.id) } : null,
       photos: photos.map((p) => ({ position: p.position, caption: p.caption, url: `/api/v1/public/photos/${p.position}?v=${p.v}` })),
-      model,
     };
   });
 
@@ -83,8 +86,9 @@ export function publicRoutes(app: FastifyInstance, db: Db, companyCode: string) 
 
   app.get('/api/v1/settings/profile', { preHandler: allow(ROLES.admin) }, async (req) => {
     const { rows } = await db.query(
-      `SELECT tagline, contact_phone AS "contactPhone", contact_note AS "contactNote" FROM company_profile WHERE company_id = $1`, [req.user.companyId]);
-    return rows[0] ?? { tagline: null, contactPhone: null, contactNote: null };
+      `SELECT tagline, contact_phone AS "contactPhone", contact_note AS "contactNote", login_show_3d AS "loginShow3d",
+              visitor_show_rent AS "visitorShowRent" FROM company_profile WHERE company_id = $1`, [req.user.companyId]);
+    return rows[0] ?? { tagline: null, contactPhone: null, contactNote: null, loginShow3d: true, visitorShowRent: false };
   });
 
   app.put('/api/v1/settings/profile', { preHandler: allow(ROLES.admin) }, async (req) => {
@@ -92,14 +96,35 @@ export function publicRoutes(app: FastifyInstance, db: Db, companyCode: string) 
       tagline: z.string().trim().max(160).nullable(),
       contactPhone: z.string().trim().regex(/^(\+2519|\+2517|\+2511|09|07|01)[0-9]{8}$/, 'Phone like 0911234567 or +251911234567').nullable(),
       contactNote: z.string().trim().max(300).nullable(),
+      loginShow3d: z.boolean().default(true),        // a 3D slide on the login page
+      visitorShowRent: z.boolean().default(false),   // rent on the QR page (default: "Call for price")
     }).parse(req.body);
     const blank = (s: string | null) => (s === '' ? null : s);
     await db.query(
-      `INSERT INTO company_profile (company_id, tagline, contact_phone, contact_note) VALUES ($1,$2,$3,$4)
-       ON CONFLICT (company_id) DO UPDATE SET tagline = $2, contact_phone = $3, contact_note = $4, updated_at = now()`,
-      [req.user.companyId, blank(b.tagline), blank(b.contactPhone), blank(b.contactNote)]);
+      `INSERT INTO company_profile (company_id, tagline, contact_phone, contact_note, login_show_3d, visitor_show_rent) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (company_id) DO UPDATE SET tagline = $2, contact_phone = $3, contact_note = $4, login_show_3d = $5,
+         visitor_show_rent = $6, updated_at = now()`,
+      [req.user.companyId, blank(b.tagline), blank(b.contactPhone), blank(b.contactNote), b.loginShow3d, b.visitorShowRent]);
     await audit(db, req.user.sub, 'company_profile', req.user.companyId, 'update', undefined, b);
     return { ok: true };
+  });
+
+  // Look of the app for everyone: building-coloured themes and button style (design/theme-picker.html).
+  app.put('/api/v1/settings/look', { preHandler: allow(ROLES.admin) }, async (req) => {
+    const b = z.object({
+      theme: z.enum(['classic', 'glass', 'copper_night', 'aluminium', 'green_band']),
+      buttonStyle: z.enum(['solid', 'tonal', 'ghost']),
+      tagStyle: z.enum(['dash', 'pill', 'dot', 'solid']).optional(),   // optional: older app versions send only the two above
+      density: z.enum(['compact', 'comfy']).optional(),
+    }).parse(req.body);
+    const { rows } = await db.query(
+      `INSERT INTO company_profile (company_id, theme, button_style, tag_style, density)
+       VALUES ($1, $2, $3, COALESCE($4, 'dash'), COALESCE($5, 'compact'))
+       ON CONFLICT (company_id) DO UPDATE SET theme = $2, button_style = $3, tag_style = COALESCE($4, company_profile.tag_style),
+              density = COALESCE($5, company_profile.density), updated_at = now()
+       RETURNING tag_style AS "tagStyle", density`, [req.user.companyId, b.theme, b.buttonStyle, b.tagStyle ?? null, b.density ?? null]);
+    await audit(db, req.user.sub, 'company_profile', req.user.companyId, 'look', undefined, b);
+    return { ok: true, theme: b.theme, buttonStyle: b.buttonStyle, ...rows[0] };
   });
 
   app.get('/api/v1/qr-access', { preHandler: allow(ROLES.admin) }, async (req) => {
@@ -133,7 +158,8 @@ export function publicRoutes(app: FastifyInstance, db: Db, companyCode: string) 
   app.get('/api/v1/visitor/overview', { preHandler: allow(ROLES.visitorView) }, async (req) => {
     const cid = req.user.companyId;
     const c = (await db.query(
-      `SELECT c.name, p.tagline, p.contact_phone AS "contactPhone", p.contact_note AS "contactNote"
+      `SELECT c.name, p.tagline, p.contact_phone AS "contactPhone", p.contact_note AS "contactNote",
+              COALESCE(p.visitor_show_rent, false) AS "showRent"
          FROM company c LEFT JOIN company_profile p ON p.company_id = c.id WHERE c.id = $1`, [cid])).rows[0];
     const b = (await db.query(`SELECT id, code, name FROM building WHERE company_id = $1 ORDER BY (code = $2) DESC, code LIMIT 1`, [cid, DEFAULT_BUILDING])).rows[0];
     if (!b) throw new HttpError(404, 'not_found', 'No building yet');
@@ -143,9 +169,9 @@ export function publicRoutes(app: FastifyInstance, db: Db, companyCode: string) 
     const units = (await db.query(
       `SELECT s.unit_number AS "unitNumber", f.floor_key AS "floorKey", f.name AS "floorName", (s.status = 'free') AS available,
               CASE WHEN s.status = 'free' THEN u.size_m2 END AS "sizeM2",
-              CASE WHEN s.status = 'free' THEN u.rent_gross END AS "rentWithVat"
+              CASE WHEN s.status = 'free' AND $2 THEN u.rent_gross END AS "rentWithVat"
          FROM unit_status s JOIN unit u ON u.id = s.id JOIN floor f ON f.id = s.floor_id
-        WHERE s.building_id = $1 AND f.deleted_at IS NULL ORDER BY f.sort_order, s.unit_number`, [b.id])).rows;
+        WHERE s.building_id = $1 AND f.deleted_at IS NULL ORDER BY f.sort_order, s.unit_number`, [b.id, c.showRent])).rows;
     const floors = (await db.query(
       `SELECT f.floor_key AS "floorKey", f.name, count(s.id)::int AS total, count(s.id) FILTER (WHERE s.status = 'free')::int AS free
          FROM floor f LEFT JOIN unit_status s ON s.floor_id = f.id
@@ -154,7 +180,7 @@ export function publicRoutes(app: FastifyInstance, db: Db, companyCode: string) 
       `SELECT free_minutes AS "freeMinutes", first_hour AS "firstHour", per_extra_hour AS "perExtraHour", daily_max AS "dailyMax",
               capacity, telebirr_merchant AS "telebirrMerchant" FROM parking_tariff WHERE company_id = $1`, [cid])).rows[0] ?? null;
     return {
-      company: { name: c.name, tagline: c.tagline ?? null, contactPhone: c.contactPhone ?? null, contactNote: c.contactNote ?? null },
+      company: { name: c.name, tagline: c.tagline ?? null, contactPhone: c.contactPhone ?? null, contactNote: c.contactNote ?? null, showRent: c.showRent },
       building: { code: b.code, name: b.name }, model, floors, units,
       map: await loadMap(db, b.id), // merged / hidden pieces and drawn shapes: unit numbers only
       parking: t && t.firstHour !== null ? t : null,

@@ -20,17 +20,28 @@ export function parkingFee(minutes: number, kind: 'customer' | 'visitor', t: Tar
 const TARIFF_SQL = `SELECT free_minutes AS "freeMinutes", first_hour AS "firstHour", per_extra_hour AS "perExtraHour", daily_max AS "dailyMax",
   customer_free AS "customerFree", capacity, customer_spaces AS "customerSpaces", telebirr_merchant AS "telebirrMerchant"
   FROM parking_tariff WHERE company_id = $1`;
+/** The tenant's rented units, e.g. "G05, 104" (shown at the gate next to the name). */
+const TENANT_UNITS_SQL = (alias: string) => `(SELECT string_agg(u.unit_number, ', ' ORDER BY u.unit_number) FROM lease l JOIN unit u ON u.id = l.unit_id
+   WHERE l.tenant_id = ${alias}.id AND l.status = 'active')`;
 const METHODS = ['cash', 'bank_transfer', 'cheque', 'telebirr', 'cbe_birr', 'other_mobile_money', 'card', 'other'] as const;
 
 /** A registered customer vehicle (tenant's car) with a pass valid today, by plate. */
 async function customerVehicle(db: Db, companyId: string, plate: string) {
   const { rows } = await db.query(
-    `SELECT v.id, v.tenant_id AS "tenantId", (v.pass_until IS NULL OR v.pass_until >= CURRENT_DATE) AS "passValid"
+    `SELECT v.id, v.tenant_id AS "tenantId", (v.pass_until IS NULL OR v.pass_until >= CURRENT_DATE) AS "passValid",
+            v.plate, v.car_name AS "carName", v.color, v.pass_until AS "passUntil", t.full_name AS "tenantName", ${TENANT_UNITS_SQL('t')} AS "tenantUnits"
        FROM vehicle v JOIN tenant t ON t.id = v.tenant_id
       WHERE t.company_id = $1 AND t.deleted_at IS NULL AND v.deleted_at IS NULL AND upper(v.plate) = upper($2)
       ORDER BY "passValid" DESC LIMIT 1`, [companyId, plate]);
   return rows[0] ?? null;
 }
+
+/** An open session with the tenant's name and units ($1 = session id, $2 = company id). */
+const OPEN_SESSION_SQL = `
+  SELECT p.kind, p.plate, p.car_name AS "carName", p.time_in AS "timeIn", extract(epoch FROM (now() - p.time_in)) / 60 AS minutes,
+         t.full_name AS "tenantName", ${TENANT_UNITS_SQL('t')} AS "tenantUnits"
+    FROM parking_session p LEFT JOIN tenant t ON t.id = p.tenant_id
+   WHERE p.id = $1 AND p.company_id = $2 AND p.status = 'on_parking'`;
 
 export function parkingRoutes(app: FastifyInstance, db: Db) {
   app.get('/api/v1/parking/tariff', { preHandler: allow(ROLES.read) }, async (req) =>
@@ -57,12 +68,26 @@ export function parkingRoutes(app: FastifyInstance, db: Db) {
 
   // Customer vehicles (tenants' cars with a parking pass)
   app.get('/api/v1/parking/vehicles', { preHandler: allow(ROLES.parking) }, async (req) => {
+    const q = z.object({ tenantId: z.coerce.number().int().optional() }).parse(req.query);
     const { rows } = await db.query(
       `SELECT v.id, v.plate, v.car_name AS "carName", v.color, v.pass_until AS "passUntil", t.id AS "tenantId", t.full_name AS "tenantName",
-              (v.pass_until IS NULL OR v.pass_until >= CURRENT_DATE) AS "passValid"
+              ${TENANT_UNITS_SQL('t')} AS "tenantUnits", (v.pass_until IS NULL OR v.pass_until >= CURRENT_DATE) AS "passValid"
          FROM vehicle v JOIN tenant t ON t.id = v.tenant_id
-        WHERE t.company_id = $1 AND v.deleted_at IS NULL ORDER BY t.full_name, v.plate`, [req.user.companyId]);
+        WHERE t.company_id = $1 AND v.deleted_at IS NULL AND t.deleted_at IS NULL AND ($2::bigint IS NULL OR t.id = $2)
+        ORDER BY t.full_name, v.plate`, [req.user.companyId, q.tenantId ?? null]);
     return rows;
+  });
+
+  // Gate: who owns this plate? Answered while the attendant types, before "Car in".
+  app.get('/api/v1/parking/lookup', { preHandler: allow(ROLES.parking) }, async (req) => {
+    const q = z.object({ plate: z.string().trim().min(2).max(20) }).parse(req.query);
+    const cv = await customerVehicle(db, req.user.companyId, q.plate);
+    const open = (await db.query(
+      `SELECT id, time_in AS "timeIn" FROM parking_session WHERE company_id = $1 AND upper(plate) = upper($2) AND status = 'on_parking'`,
+      [req.user.companyId, q.plate])).rows[0] ?? null;
+    if (!cv) return { registered: false, plate: q.plate.toUpperCase(), onParking: open };
+    const { id: _id, ...v } = cv;
+    return { registered: true, ...v, onParking: open };
   });
 
   app.post('/api/v1/parking/vehicles', { preHandler: allow(ROLES.property) }, async (req, reply) => {
@@ -97,7 +122,7 @@ export function parkingRoutes(app: FastifyInstance, db: Db) {
     const { rows } = await db.query(
       `SELECT p.id, p.plate, p.car_name AS "carName", p.space_id AS "spaceId", p.time_in AS "timeIn", p.time_out AS "timeOut",
               p.status, p.fee, p.kind, p.fee_computed AS "feeComputed", p.payment_method AS "paymentMethod", p.payment_ref AS "paymentRef",
-              t.id AS "tenantId", t.full_name AS "tenantName"
+              t.id AS "tenantId", t.full_name AS "tenantName", ${TENANT_UNITS_SQL('t')} AS "tenantUnits"
          FROM parking_session p LEFT JOIN tenant t ON t.id = p.tenant_id
         WHERE p.company_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY p.time_in DESC LIMIT 500`,
       [req.user.companyId, q.status ?? null]);
@@ -120,10 +145,10 @@ export function parkingRoutes(app: FastifyInstance, db: Db) {
     const out = await withTx(db, async (tx) => {
       const { rows } = await tx.query(
         `INSERT INTO parking_session (company_id, tenant_id, plate, car_name, space_id, time_in, created_by, kind)
-         VALUES ($1,$2,$3,$4,$5,COALESCE($6::timestamptz, now()),$7,$8) RETURNING id, status, kind, time_in AS "timeIn"`,
-        [req.user.companyId, tenantId, b.plate, b.carName ?? null, b.spaceId ?? null, b.timeIn ?? null, req.user.sub, kind]);
+         VALUES ($1,$2,$3,$4,$5,COALESCE($6::timestamptz, now()),$7,$8) RETURNING id, status, kind, time_in AS "timeIn", car_name AS "carName"`,
+        [req.user.companyId, tenantId, b.plate, b.carName ?? cv?.carName ?? null, b.spaceId ?? null, b.timeIn ?? null, req.user.sub, kind]);
       await audit(tx, req.user.sub, 'parking_session', rows[0].id, 'create', undefined, b);
-      return rows[0];
+      return { ...rows[0], tenantName: cv && cv.tenantId === tenantId ? cv.tenantName : null, tenantUnits: cv && cv.tenantId === tenantId ? cv.tenantUnits : null };
     });
     return reply.status(201).send(out);
   });
@@ -131,13 +156,11 @@ export function parkingRoutes(app: FastifyInstance, db: Db) {
   // What the exit would cost now (shown in the Exit dialog before confirming)
   app.get('/api/v1/parking/:id/fee', { preHandler: allow(ROLES.parking) }, async (req) => {
     const { id } = z.object({ id: z.coerce.number().int() }).parse(req.params);
-    const s = (await db.query(
-      `SELECT kind, plate, extract(epoch FROM (now() - time_in)) / 60 AS minutes FROM parking_session WHERE id = $1 AND company_id = $2 AND status = 'on_parking'`,
-      [id, req.user.companyId])).rows[0];
+    const s = (await db.query(OPEN_SESSION_SQL, [id, req.user.companyId])).rows[0];
     if (!s) throw new HttpError(409, 'not_on_parking', 'Session not found or already closed');
     const tariff = (await db.query(TARIFF_SQL, [req.user.companyId])).rows[0] ?? null;
     const pass = s.kind === 'customer' ? ((await customerVehicle(db, req.user.companyId, s.plate))?.passValid ?? false) : false;
-    return { kind: s.kind, minutes: Math.round(Number(s.minutes)), customerPass: pass, feeComputed: parkingFee(Number(s.minutes), s.kind, tariff, pass),
+    return { kind: s.kind, plate: s.plate, carName: s.carName, timeIn: s.timeIn, tenantName: s.tenantName, tenantUnits: s.tenantUnits, minutes: Math.round(Number(s.minutes)), customerPass: pass, feeComputed: parkingFee(Number(s.minutes), s.kind, tariff, pass),
              telebirrMerchant: tariff?.telebirrMerchant ?? null };
   });
 
@@ -149,9 +172,7 @@ export function parkingRoutes(app: FastifyInstance, db: Db) {
       paymentMethod: z.enum(METHODS).nullable().optional(),
       paymentRef: z.string().trim().max(60).nullable().optional(),
     }).parse(req.body ?? {});
-    const s = (await db.query(
-      `SELECT kind, plate, extract(epoch FROM (now() - time_in)) / 60 AS minutes FROM parking_session WHERE id = $1 AND company_id = $2 AND status = 'on_parking'`,
-      [id, req.user.companyId])).rows[0];
+    const s = (await db.query(OPEN_SESSION_SQL, [id, req.user.companyId])).rows[0];
     if (!s) throw new HttpError(409, 'not_on_parking', 'Session not found or already closed');
     const tariff = (await db.query(TARIFF_SQL, [req.user.companyId])).rows[0] ?? null;
     const pass = s.kind === 'customer' ? ((await customerVehicle(db, req.user.companyId, s.plate))?.passValid ?? false) : false;
@@ -166,7 +187,8 @@ export function parkingRoutes(app: FastifyInstance, db: Db) {
         [id, req.user.companyId, fee ?? null, computed, b.paymentMethod ?? null, b.paymentRef ?? null]);
       if (!rows[0]) throw new HttpError(409, 'not_on_parking', 'Session not found or already closed');
       await audit(tx, req.user.sub, 'parking_session', id, 'exit', undefined, rows[0]);
-      return rows[0];
+      // plate, car and the tenant's name + units go on the receipt
+      return { ...rows[0], plate: s.plate, carName: s.carName, tenantName: s.tenantName, tenantUnits: s.tenantUnits };
     });
   });
 }

@@ -4,6 +4,7 @@
 #   MAP      measured: OpenStreetMap / Overture outline (© OpenStreetMap contributors, ODbL), ±1-2 m
 #   PHOTO    read off the owner's 3 reference photos (2026-12-18), proportions only: no photo has a scale bar,
 #            so sizes are scaled from the 80 m map front and the 3.8 m storey; expect ±10-15 %
+#   OWNER    what the owner told us (e.g. 2026-12-21: "the back faces should be mirror of the front")
 #   ASSUMED  not visible in the photos (hidden side, depth, small parts): a sensible placeholder. Check on site.
 # Write a value as  key: {v: 1.5, src: PHOTO, note: "..."}.  A plain number counts as ASSUMED.
 # Rebuild after editing:  scripts/build_3d.sh --rough projects/medhanialem/rough_spec.yaml  (FACADE_SPEC in project.env)
@@ -22,6 +23,11 @@ podium:
   # This is the railing line (the roof edge seen from the air). Smoothed into one curve (same as rough_spec `front`).
   front_path: {src: MAP, v: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5], [75.0, 17.2], [80.2, 25.1]]}
   front_smooth: {v: true, src: PHOTO, note: "galleries are one continuous curve on photos 2 and 3"}
+  # [owner 2026-12-21] "The back faces should be mirror of the front": the same galleries, shop fronts, glass railings,
+  # dark slab edges, glazed top floor and white roof edge along the back wall. Right to left as seen from the street
+  # (the building on the path's left, like the front). Must equal `back.path` in rough_spec (back_setback_m there).
+  back_path: {src: MAP, v: [[80.2, 25.1], [74.9, 31.9], [63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]], note: "back wall points of the map outline, up to the notch behind the tower"}
+  back_smooth: {v: true, src: OWNER, note: "the back mirrors the front: one smooth curve like the front"}
   shop_floors: {v: ["ground", "1", "2", "3"], src: PHOTO}
   shop_setback: {v: 2.5, src: PHOTO, note: "gallery depth: railing to shop glass, photo 3; must equal front_setback_m in rough_spec"}
   glazed_floors: {v: ["4"], src: PHOTO, note: "green glass band above the 3rd gallery, photos 1 and 2"}
@@ -63,7 +69,8 @@ tower:
     mullion_depth: {v: 0.08, src: ASSUMED, note: "structural glazing: frames almost flush on the photos"}
     transom_height: {v: 0.05, src: PHOTO}
     transom_depth: {v: 0.06, src: ASSUMED}
-  cladding_faces: {v: [right, back], src: PHOTO, note: "right side white panels with a vertical glass slot (photo 2); back not seen"}
+  cladding_faces: {v: [right], src: PHOTO, note: "right side white panels with a vertical glass slot (photo 2)"}
+  back_mirrors_front: {v: true, src: OWNER, note: "owner 2026-12-21: curtain glass, stepped white bands and a corner column on the back, mirroring the front"}
   cladding_slot_width: {v: 1.4, src: PHOTO}
   # White aluminium bands on the FRONT: at each floor line, starting at the corner column's edge, measured along the front.
   # Photo 1 (front glass = 18.3 m): top band full width; then 15.3, 12.4, 9.2, 5.9, 2.7 m going down = stepped.
@@ -112,4 +119,4 @@ materials:   # sRGB hex base colours; all physically based (metallic / roughness
   gallery_ceiling: {v: "#e6e4df", src: PHOTO}
   soffit: {v: "#7f5038", src: PHOTO, note: "muted brown/copper overhang, photo 1 (#9a5a35 rendered too orange)"}
   shop_fascia: {v: "#2a2d31", src: PHOTO}
-  render_wall: {v: "#d4d0c8", src: ASSUMED, note: "back of the podium: not on any photo"}
+  render_wall: {v: "#d4d0c8", src: ASSUMED, note: "not used while the back mirrors the front"}

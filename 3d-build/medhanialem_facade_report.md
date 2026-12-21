@@ -1,7 +1,7 @@
 # Facade kit report: medhanialem.blend
 
-- shop fronts: 60 (SHOP_* objects, each linked to the unit behind it)
-- facade objects: 129, faces before modifiers: 41619
+- shop fronts: 108 (SHOP_* objects, each linked to the unit behind it)
+- facade objects: 227, faces before modifiers: 64432
 
 | value | is | source | note |
 |---|---|---|---|
@@ -16,9 +16,8 @@
 | `materials.gallery_ceiling` | #e6e4df | **PHOTO** |  |
 | `materials.shop_fascia` | #2a2d31 | **PHOTO** |  |
 | `materials.soffit` | #7f5038 | **PHOTO** | muted brown/copper overhang, photo 1 (#9a5a35 rendered too orange) |
-| `materials.render_wall` | #d4d0c8 | **ASSUMED** | back of the podium: not on any photo |
+| `materials.render_wall` | #d4d0c8 | **ASSUMED** | not used while the back mirrors the front |
 | `podium.front_path` | [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1 | **MAP** |  |
-| `podium.front_smooth` | true | **PHOTO** | galleries are one continuous curve on photos 2 and 3 |
 | `tower.glass_from_floor` | 4 | **PHOTO** | under the tower the 4th floor is tower glass, not the green podium band (photos 1 and 3) |
 | `podium.shop_setback` | 2.5 | **PHOTO** | gallery depth: railing to shop glass, photo 3; must equal front_setback_m in rough_spec |
 | `podium.glazed_setback` | 1.5 | **PHOTO** | must equal floor 4 front_setback_m in rough_spec |
@@ -43,10 +42,15 @@
 | `podium.railing_post_spacing` | 1.6 | **PHOTO** | about 2 glass panes per shop bay, photo 3 |
 | `podium.railing_floors` | ["ground", "1", "2", "3"] | **PHOTO** | glass railings with steel posts, photo 3 (also along the raised ground walk) |
 | `podium.glazed_floors` | ["4"] | **PHOTO** | green glass band above the 3rd gallery, photos 1 and 2 |
+| `podium.front_smooth` | true | **PHOTO** | galleries are one continuous curve on photos 2 and 3 |
+| `podium.back_path` | [[80.2, 25.1], [74.9, 31.9], [63.9, 34.1], [46.3, 33.2], [31 | **MAP** | back wall points of the map outline, up to the notch behind the tower |
+| `podium.back_smooth` | true | **OWNER** | the back mirrors the front: one smooth curve like the front |
 | `tower.floors` | ["5", "6", "7", "8", "9", "10"] | **PHOTO** |  |
 | `tower.crown_floor` | 10 | **PHOTO** | lighter top floor with white vertical frames under the roof overhang (photo 2) |
+| `tower.cladding_faces` | ["right"] | **PHOTO** | right side white panels with a vertical glass slot (photo 2) |
 | `tower.corner_column.front_width` | 4.5 | **PHOTO** | ~20 % of the tower front on photo 1 |
 | `tower.corner_column.return_width` | 1.8 | **ASSUMED** | wraps onto the left side; seen at a steep angle on photo 3 |
+| `tower.back_mirrors_front` | true | **OWNER** | owner 2026-12-21: curtain glass, stepped white bands and a corner column on the back, mirroring the front |
 | `tower.curtain_wall.panel_width` | 1.2 | **PHOTO** | ~15 panels across the 18 m of front glass, photo 1 |
 | `tower.curtain_wall.spandrel_height` | 1.4 | **PHOTO** | the white bands cover this row where they run |
 | `tower.curtain_wall.mullion_width` | 0.05 | **PHOTO** |  |
@@ -80,4 +84,4 @@
 | `tower.roof_overhang.insets_per_face` | 3 | **PHOTO** | white rectangles in the underside, photo 1 |
 | `tower.roof_overhang.inset_size` | [1.6, 0.9] | **PHOTO** |  |
 
-Sources: MAP 1, PHOTO 55, ASSUMED 18
+Sources: MAP 2, PHOTO 56, OWNER 2, ASSUMED 18

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { allow, ROLES } from '../auth.js';
-import { audit, type Db, withTx } from '../db.js';
+import { audit, type Db, type Tx, withTx } from '../db.js';
 import { HttpError } from '../errors.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD (Gregorian)');
@@ -15,9 +15,29 @@ export const LEASE_VIEW_SQL = `
          l.rent_paid_through AS "rentPaidThrough", l.bill_paid_through AS "billPaidThrough",
          (COALESCE(l.rent_paid_through, l.start_date - 1) - CURRENT_DATE) AS "rentDays",
          (l.bill_paid_through - CURRENT_DATE) AS "billDays",
-         (l.end_date - CURRENT_DATE) AS "contractDays"
+         (l.end_date - CURRENT_DATE) AS "contractDays",
+         (SELECT COALESCE(json_agg(json_build_object('type', b.bill_type, 'monthly', b.monthly, 'note', b.note) ORDER BY b.bill_type), '[]'::json)
+            FROM lease_bill_amount b WHERE b.lease_id = l.id) AS "bills",
+         (SELECT COALESCE(sum(c.amount), 0) FROM tenant_charge c WHERE c.lease_id = l.id AND c.voided_at IS NULL AND c.paid_on IS NULL) AS "chargesUnpaid"
     FROM lease_balance l JOIN unit u ON u.id = l.unit_id JOIN floor f ON f.id = u.floor_id
    WHERE l.status = 'active'`;
+
+export const BILL_TYPES = ['service', 'water', 'electricity', 'other'] as const;
+export const billLines = z.array(z.object({
+  type: z.enum(BILL_TYPES), monthly: z.number().min(0).max(10_000_000), note: z.string().trim().max(120).nullable().optional(),
+})).max(4).refine((a) => new Set(a.map((x) => x.type)).size === a.length, 'Each bill type only once');
+export type BillLine = z.infer<typeof billLines>[number];
+
+/** Replace a lease's monthly bill lines; lease.bill_amount becomes their total (NULL when there are none = "Please Fill"). */
+export async function saveBills(tx: Tx, leaseId: number, bills: BillLine[]) {
+  await tx.query('DELETE FROM lease_bill_amount WHERE lease_id = $1', [leaseId]);
+  for (const b of bills) {
+    await tx.query('INSERT INTO lease_bill_amount (lease_id, bill_type, monthly, note) VALUES ($1,$2,$3,$4)', [leaseId, b.type, b.monthly, b.note ?? null]);
+  }
+  const total = bills.length ? Math.round(bills.reduce((a, b) => a + b.monthly, 0) * 100) / 100 : null;
+  await tx.query('UPDATE lease SET bill_amount = $2 WHERE id = $1', [leaseId, total]);
+  return total;
+}
 
 /** Rent payments made after period start + grace days, per tenant, in the last 12 months ($1 = company id). */
 export const LATE_PAYMENTS_SQL = `
@@ -45,7 +65,9 @@ export function tenantRoutes(app: FastifyInstance, db: Db) {
       search: z.string().optional(),
     }).parse(req.query);
     const { rows: tenants } = await db.query(
-      `SELECT t.id, t.full_name AS "fullName", t.phone, t.email, t.national_id AS "nationalId", t.tin, t.status, t.notes
+      `SELECT t.id, t.full_name AS "fullName", t.phone, t.email, t.national_id AS "nationalId", t.tin, t.status, t.notes,
+              (SELECT count(*)::int FROM document d WHERE d.tenant_id = t.id AND d.deleted_at IS NULL) AS "documents",
+              (SELECT COALESCE(array_agg(v.plate ORDER BY v.plate), '{}') FROM vehicle v WHERE v.tenant_id = t.id AND v.deleted_at IS NULL) AS "plates"
          FROM tenant t WHERE t.company_id = $1 AND t.deleted_at IS NULL
           AND ($2::text IS NULL OR t.full_name ILIKE '%'||$2||'%' OR t.phone LIKE '%'||$2||'%')
         ORDER BY t.full_name`, [req.user.companyId, q.search ?? null]);
@@ -72,8 +94,10 @@ export function tenantRoutes(app: FastifyInstance, db: Db) {
   app.get('/api/v1/tenants/:id', { preHandler: allow(ROLES.read) }, async (req) => {
     const { id } = z.object({ id: z.coerce.number().int() }).parse(req.params);
     const { rows } = await db.query(
-      `SELECT id, full_name AS "fullName", phone, email, national_id AS "nationalId", tin, status, notes
-         FROM tenant WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL`, [id, req.user.companyId]);
+      `SELECT t.id, t.full_name AS "fullName", t.phone, t.email, t.national_id AS "nationalId", t.tin, t.status, t.notes,
+              (SELECT count(*)::int FROM document d WHERE d.tenant_id = t.id AND d.deleted_at IS NULL) AS "documents",
+              (SELECT COALESCE(array_agg(v.plate ORDER BY v.plate), '{}') FROM vehicle v WHERE v.tenant_id = t.id AND v.deleted_at IS NULL) AS "plates"
+         FROM tenant t WHERE t.id = $1 AND t.company_id = $2 AND t.deleted_at IS NULL`, [id, req.user.companyId]);
     if (!rows[0]) throw new HttpError(404, 'not_found', 'Tenant not found');
     const leases = (await db.query(`${LEASE_VIEW_SQL} AND l.tenant_id = $1 ORDER BY u.unit_number`, [id])).rows;
     const late = (await db.query(`SELECT * FROM (${LATE_PAYMENTS_SQL}) x WHERE "tenantId" = $2`, [req.user.companyId, id])).rows[0]?.late12m ?? 0;
@@ -82,7 +106,8 @@ export function tenantRoutes(app: FastifyInstance, db: Db) {
 
   const leaseFields = {
     unitId: z.string().uuid(), rentGross: z.number().min(0), startDate: isoDate, endDate: isoDate,
-    billAmount: z.number().min(0).nullable().optional(),
+    billAmount: z.number().min(0).nullable().optional(),   // older clients: one monthly total (kept as a "service" line)
+    bills: billLines.optional(),                             // set at the start: monthly amount per bill type
   };
 
   // Add Tenant — New (account type New) or Existing (tenantId given)
@@ -115,10 +140,12 @@ export function tenantRoutes(app: FastifyInstance, db: Db) {
       if (!unit.rows[0]) throw new HttpError(404, 'not_found', 'Unit not found');
       if (unit.rows[0].under_maintenance) throw new HttpError(409, 'unit_under_maintenance', 'Unit is under maintenance');
       const { rows } = await tx.query(
-        `INSERT INTO lease (tenant_id, unit_id, start_date, end_date, rent_gross, bill_amount) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-        [tenantId, b.unitId, b.startDate, b.endDate, b.rentGross, b.billAmount ?? null]);
+        `INSERT INTO lease (tenant_id, unit_id, start_date, end_date, rent_gross) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+        [tenantId, b.unitId, b.startDate, b.endDate, b.rentGross]);
+      const bills = b.bills ?? (b.billAmount != null ? [{ type: 'service' as const, monthly: b.billAmount }] : []);
+      const billTotal = await saveBills(tx, rows[0].id, bills);
       await audit(tx, req.user.sub, 'lease', rows[0].id, 'create', undefined, { tenantId, ...b });
-      return { tenantId, leaseId: rows[0].id };
+      return { tenantId, leaseId: rows[0].id, billAmount: billTotal };
     });
     return reply.status(201).send(out);
   });
@@ -163,18 +190,22 @@ export function tenantRoutes(app: FastifyInstance, db: Db) {
   app.patch('/api/v1/leases/:id', { preHandler: allow(ROLES.property) }, async (req) => {
     const { id } = z.object({ id: z.coerce.number().int() }).parse(req.params);
     const b = z.object({
-      billAmount: z.number().min(0).nullable().optional(),
+      billAmount: z.number().min(0).nullable().optional(),   // one monthly total (older clients)
+      bills: billLines.optional(),                             // monthly amount per bill type
       action: z.enum(['terminate', 'expire']).optional(),
     }).parse(req.body);
     return withTx(db, async (tx) => {
-      const before = (await tx.query('SELECT * FROM lease WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      const before = (await tx.query(
+        `SELECT l.* FROM lease l JOIN tenant t ON t.id = l.tenant_id WHERE l.id = $1 AND t.company_id = $2 FOR UPDATE OF l`,
+        [id, req.user.companyId])).rows[0];
       if (!before) throw new HttpError(404, 'not_found', 'Lease not found');
       const status = b.action === 'terminate' ? 'terminated' : b.action === 'expire' ? 'expired' : before.status;
-      const { rows } = await tx.query(
-        `UPDATE lease SET bill_amount = CASE WHEN $2::boolean THEN $3 ELSE bill_amount END, status = $4 WHERE id = $1 RETURNING *`,
-        [id, 'billAmount' in b, b.billAmount ?? null, status]);
-      await audit(tx, req.user.sub, 'lease', id, 'update', before, rows[0]);
-      return rows[0];
+      if (b.bills) await saveBills(tx, id, b.bills);
+      else if ('billAmount' in b) await saveBills(tx, id, b.billAmount == null ? [] : [{ type: 'service', monthly: b.billAmount }]);
+      const { rows } = await tx.query(`UPDATE lease SET status = $2 WHERE id = $1 RETURNING *`, [id, status]);
+      const bills = (await tx.query(`SELECT bill_type AS type, monthly, note FROM lease_bill_amount WHERE lease_id = $1 ORDER BY bill_type`, [id])).rows;
+      await audit(tx, req.user.sub, 'lease', id, 'update', before, { ...rows[0], bills });
+      return { ...rows[0], bills };
     });
   });
 
@@ -190,8 +221,13 @@ export function tenantRoutes(app: FastifyInstance, db: Db) {
         `INSERT INTO lease (tenant_id, unit_id, assignment_type, start_date, end_date, rent_gross, bill_amount)
          VALUES ($1,$2,$3,($4::date + 1),$5,$6,$7) RETURNING id, start_date AS "startDate", end_date AS "endDate"`,
         [old.tenant_id, old.unit_id, old.assignment_type, old.end_date, b.endDate, b.rentGross ?? old.rent_gross, old.bill_amount]);
+      await tx.query(`INSERT INTO lease_bill_amount (lease_id, bill_type, monthly, note) SELECT $2, bill_type, monthly, note FROM lease_bill_amount WHERE lease_id = $1`,
+        [id, rows[0].id]);
       // payments that already cover days after the old end date move to the new lease, so "paid through" carries forward
       await tx.query(`UPDATE rent_payment SET lease_id = $2 WHERE lease_id = $1 AND period_to > $3`, [id, rows[0].id, old.end_date]);
+      await tx.query(`UPDATE bill_payment SET lease_id = $2 WHERE lease_id = $1 AND period_to > $3`, [id, rows[0].id, old.end_date]);
+      // charges the tenant still owes (meter top-ups …) follow the tenant to the new lease
+      await tx.query(`UPDATE tenant_charge SET lease_id = $2 WHERE lease_id = $1 AND paid_on IS NULL AND voided_at IS NULL`, [id, rows[0].id]);
       await audit(tx, req.user.sub, 'lease', id, 'renew', old, rows[0]);
       return rows[0];
     });

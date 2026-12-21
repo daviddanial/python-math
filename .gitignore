@@ -1,5 +1,5 @@
 .env
-*.blend1
+3d-build/
 .venv-cad/
 cad/drawings/*.dxf
 cad/photos/*.jpg

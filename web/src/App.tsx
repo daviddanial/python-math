@@ -1,20 +1,53 @@
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { api, getToken, setToken } from './lib/api';
 import { useLoad } from './lib/useLoad';
+import { Icon, type IconName } from './icons';
+import { QuickSearch, type Jump } from './QuickSearch';
+import { BarFallback, Toaster, TopBar } from './ui';
+import { Assets } from './pages/Assets';
 import { Floors } from './pages/Floors';
 import { Login } from './pages/Login';
+import { MoneyOut } from './pages/MoneyOut';
 import { Parking } from './pages/Parking';
 import { Penalties } from './pages/Penalties';
+import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { Tenants } from './pages/Tenants';
 import { Units } from './pages/Units';
+import { Utility } from './pages/Utility';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
 const Visitor = lazy(() => import('./pages/Visitor').then((m) => ({ default: m.Visitor })));
 
 // The 3D building is the admin's home page ("Dashboard"); #building still opens it for old links.
-const PAGES = { dashboard: 'Dashboard', tenants: 'Tenants', units: 'Units', floors: 'Floors', penalties: 'Punishments', parking: 'Parking', settings: 'Settings' } as const;
+const PAGES = {
+  dashboard: 'Dashboard', tenants: 'Tenants', units: 'Units', floors: 'Floors', penalties: 'Punishments', utility: 'Utility',
+  money: 'Money out', reports: 'Reports', parking: 'Parking', assets: 'Assets', settings: 'Settings',
+} as const;
 type Page = keyof typeof PAGES;
+const ICON: Record<Page, IconName> = {
+  dashboard: 'dashboard', tenants: 'tenants', units: 'units', floors: 'floors', penalties: 'penalties', utility: 'utility',
+  money: 'money', reports: 'reports', parking: 'parking', assets: 'assets', settings: 'settings',
+};
+// Menu groups, like the old system's side menu (Asset, Utility, Communication, Reports …), in one order everywhere.
+const GROUPS: { name: string; pages: Page[] }[] = [
+  { name: 'Overview', pages: ['dashboard'] },
+  { name: 'Property', pages: ['tenants', 'units', 'floors'] },
+  { name: 'Money', pages: ['utility', 'penalties', 'money', 'reports'] },
+  { name: 'Operations', pages: ['parking', 'assets'] },
+  { name: 'Admin', pages: ['settings'] },
+];
+// Words people use for each page (the old system's names too), so the search box finds "water", "expense", "car" …
+const WORDS: Record<Page, string> = {
+  dashboard: 'dashboard home 3d building map floors', tenants: 'tenants tenant renter lease rent payment receipt contract documents',
+  units: 'units unit shop office room owner owners', floors: 'floors floor level', penalties: 'punishments penalty penalties fine late',
+  utility: 'utility bill bills water electricity service meter', money: 'money expense expenses supplier petty cash purchase government',
+  reports: 'reports report summary statement', parking: 'parking car cars vehicle gate plate', assets: 'assets asset item items maintenance repair return',
+  settings: 'settings look theme sms qr photos profile',
+};
+const MONEY_VIEW = ['admin', 'manager', 'accountant', 'auditor'];
+const canSee = (p: Page, role: string | undefined) =>
+  p === 'settings' ? role === 'admin' : p === 'money' || p === 'reports' ? MONEY_VIEW.includes(role ?? '') : true;
 
 interface Me { user: { username: string; role: string }; company: { name: string; today: string }; todayEth: string }
 
@@ -22,42 +55,80 @@ function Shell() {
   const h = location.hash.slice(1);
   const initial: Page = h === 'building' ? 'dashboard' : (h as Page) in PAGES ? (h as Page) : 'dashboard';
   const [page, setPage] = useState<Page>(initial);
-  const [menu, setMenu] = useState(false);     // phone: ☰ opens the page list from the side
   const [tenantFilter, setTenantFilter] = useState('all');
+  const [menu, setMenu] = useState(false); // phone: ☰ opens the page list from the side
   const [mapUnit, setMapUnit] = useState<string | null>(null); // Units → "Put on 3D map" opens the editor on that unit
+  const [jumpQ, setJumpQ] = useState(''); // search box → Tenants / Units opened already searched for that name or unit
   const me = useLoad(() => api<Me>('/me'), []);
   useEffect(() => { if (me.data) document.title = `${me.data.company.name} — Property`; }, [me.data]);
-  const go = (p: Page) => { if (p !== 'dashboard') setMapUnit(null); setPage(p); location.hash = p; window.scrollTo(0, 0); };
-  const pages = (Object.keys(PAGES) as Page[]).filter((p) => p !== 'settings' || me.data?.user.role === 'admin');
+  const go = (p: Page, q = '') => { if (p !== 'dashboard') setMapUnit(null); setJumpQ(q); setMenu(false); setPage(p); location.hash = p; window.scrollTo(0, 0); };
+  const jump = (j: Jump) => (j.kind === 'page' ? go(j.page as Page) : j.kind === 'tenant' ? go('tenants', j.name) : go('units', j.unitNumber));
+  useEffect(() => { if (!menu) return; const k = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false); addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [menu]);
+  const role = me.data?.user.role;
+  const groups = GROUPS.map((g) => ({ ...g, pages: g.pages.filter((p) => canSee(p, role)) })).filter((g) => g.pages.length);
+  const logout = () => { setToken(null); location.hash = ''; location.reload(); };
+  const canProperty = ['admin', 'manager'].includes(role ?? '');
+  const searchPages = groups.flatMap((g) => g.pages).map((p) => ({ key: p, name: PAGES[p], words: WORDS[p] }));
   return (
-    <div className="app">
-      <header>
-        <button className="menu-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(true)}>☰</button>
-        <b>{me.data?.company.name ?? ''}</b>
-        <nav>{pages.map((p) => <button key={p} className={p === page ? 'active' : 'link'} onClick={() => go(p)}>{PAGES[p]}</button>)}</nav>
-        <span className="muted">{me.data ? `${me.data.todayEth} · ${me.data.company.today} · ${me.data.user.username} (${me.data.user.role})` : ''}</span>
-        <button className="link" onClick={() => { setToken(null); location.hash = ''; location.reload(); }}>Logout</button>
-      </header>
-      {menu && (
-        <div className="drawer-back" onClick={() => setMenu(false)}>
-          <nav className="drawer" aria-label="All pages" onClick={(e) => e.stopPropagation()}>
-            {pages.map((p) => (
-              <button key={p} className={p === page ? 'active' : 'link'} onClick={() => { go(p); setMenu(false); }}>{PAGES[p]}</button>
+    <div className="app with-side">
+      <aside className="side" aria-label="Pages">
+        <div className="brand"><i /><div><b>{me.data?.company.name ?? ''}</b><small>Property management</small></div></div>
+        {groups.map((g) => (
+          <div key={g.name} role="group" aria-label={g.name}>
+            <div className="grp">{g.name}</div>
+            {g.pages.map((p) => (
+              <button key={p} className={`nav ${p === page ? 'on' : ''}`} aria-current={p === page ? 'page' : undefined} onClick={() => go(p)}>
+                <Icon name={ICON[p]} />{PAGES[p]}
+              </button>
             ))}
-            <button className="link" onClick={() => { setToken(null); location.hash = ''; location.reload(); }}>Logout</button>
-          </nav>
+          </div>
+        ))}
+        <div className="side-foot">
+          <span>{me.data ? `${me.data.user.username} · ${me.data.user.role}` : ''}</span>
+          <button onClick={logout}><Icon name="logout" size={16} />Logout</button>
         </div>
-      )}
-      <main>
-        {page === 'dashboard' && <Suspense fallback={<p>Loading 3D…</p>}><Dashboard key={mapUnit ?? ''} editUnit={mapUnit} canEdit={['admin', 'manager'].includes(me.data?.user.role ?? '')}
-          onOpenTenants={() => { setTenantFilter('late'); go('tenants'); }} /></Suspense>}
-        {page === 'tenants' && <Tenants key={tenantFilter} initialFilter={tenantFilter} />}
-        {page === 'units' && <Units onMap3d={['admin', 'manager'].includes(me.data?.user.role ?? '') ? (n) => { setMapUnit(n); go('dashboard'); } : undefined} />}
-        {page === 'floors' && <Floors />}
-        {page === 'penalties' && <Penalties />}
-        {page === 'parking' && <Parking />}
-        {page === 'settings' && <Settings />}
-      </main>
+      </aside>
+      <div className="content">
+        <header>
+          <button className="menu-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(true)}>☰</button>
+          <b className="crumb">{PAGES[page]}</b>
+          <div className="bar-search"><QuickSearch pages={searchPages} onJump={jump} /></div>
+          <span className="when">{me.data ? `${me.data.todayEth} · ${me.data.company.today}` : ''}</span>
+        </header>
+        {menu && (
+          <div className="drawer-backdrop" onClick={() => setMenu(false)}>
+            <nav className="drawer" aria-label="Pages" onClick={(e) => e.stopPropagation()}>
+              <div className="drawer-head"><b>{me.data?.company.name ?? ''}</b><button className="link" aria-label="Close menu" onClick={() => setMenu(false)}>✕</button></div>
+              <QuickSearch pages={searchPages} onJump={jump} />
+              {groups.map((g) => [
+                <div key={`g-${g.name}`} className="grp">{g.name}</div>,
+                ...g.pages.map((p) => (
+                  <button key={p} className={`nav ${p === page ? 'on' : ''}`} aria-current={p === page ? 'page' : undefined} onClick={() => go(p)}>
+                    <Icon name={ICON[p]} />{PAGES[p]}
+                  </button>
+                )),
+              ])}
+              <p className="muted">{me.data ? `${me.data.todayEth} · ${me.data.company.today}` : ''}<br />{me.data ? `${me.data.user.username} (${me.data.user.role})` : ''}</p>
+              <button className="logout" onClick={logout}>Logout</button>
+            </nav>
+          </div>
+        )}
+        {/* "Opening a module: fade" (owner's pick): the new page fades in, about 0.25 s; none with "reduce motion" */}
+        <main key={page} className="page-in">
+          {page === 'dashboard' && <Suspense fallback={<BarFallback />}><Dashboard key={mapUnit ?? ''} editUnit={mapUnit} canEdit={canProperty}
+            onOpenTenants={() => { setTenantFilter('late'); go('tenants'); }} /></Suspense>}
+          {page === 'tenants' && <Tenants key={`${tenantFilter}|${jumpQ}`} initialFilter={tenantFilter} initialSearch={jumpQ} role={role ?? ''} />}
+          {page === 'units' && <Units key={jumpQ} initialSearch={jumpQ} role={role ?? ''} onMap3d={canProperty ? (n) => { setMapUnit(n); go('dashboard'); } : undefined} />}
+          {page === 'floors' && <Floors />}
+          {page === 'penalties' && <Penalties />}
+          {page === 'utility' && <Utility role={role ?? ''} />}
+          {page === 'money' && <MoneyOut role={role ?? ''} />}
+          {page === 'reports' && <Reports companyName={me.data?.company.name ?? ''} />}
+          {page === 'parking' && <Parking companyName={me.data?.company.name ?? ''} />}
+          {page === 'assets' && <Assets role={role ?? ''} />}
+          {page === 'settings' && <Settings />}
+        </main>
+      </div>
     </div>
   );
 }
@@ -66,6 +137,11 @@ export function App() {
   const [authed, setAuthed] = useState(!!getToken());
   // QR code for future tenants: /#visit=<token> (and /#visit after the token was exchanged)
   const visit = location.hash.match(/^#visit(?:=([A-Za-z0-9_-]{24,64}))?$/);
-  if (visit) return <Suspense fallback={<p style={{ padding: 16 }}>Loading…</p>}><Visitor token={visit[1] ?? null} /></Suspense>;
-  return authed ? <Shell /> : <Login onDone={() => setAuthed(true)} />;
+  return (
+    <>
+      <TopBar />
+      {visit ? <Suspense fallback={<BarFallback />}><Visitor token={visit[1] ?? null} /></Suspense>
+        : authed ? <><Shell /><Toaster /></> : <Login onDone={() => setAuthed(true)} />}
+    </>
+  );
 }

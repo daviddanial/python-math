@@ -154,12 +154,14 @@ def place_floor(f, spec, errors, warnings):
     dx, dy = float(fp.get("offset_x_m", 0)), float(fp.get("offset_y_m", 0))
     if fp.get("outline"):   # real shape (e.g. traced from a map): units are cut to it
         outline = Polygon([(float(x) + dx, float(y) + dy) for x, y in fp["outline"]]).buffer(0)
-        front = spec.get("_front_line")
-        if f.get("front_setback_m") and front is not None:
-            # open galleries along the street: the shop fronts stand this far behind the outline (= the railing line).
-            # The gallery slabs and railings are added by blender/facade_kit.py, not as units.
-            cut = outline.difference(front.buffer(float(f["front_setback_m"]), cap_style=2, join_style=1, resolution=8))
-            outline = max(pieces(cut), key=lambda g: g.area) if not cut.is_empty else cut
+        for side in ("front", "back"):
+            line = spec.get(f"_{side}_line")
+            if f.get(f"{side}_setback_m") and line is not None:
+                # open galleries along the street (and along the back, when the back mirrors the front): the shop
+                # fronts stand this far behind the outline (= the railing line). The gallery slabs and railings are
+                # added by blender/facade_kit.py, not as units.
+                cut = outline.difference(line.buffer(float(f[f"{side}_setback_m"]), cap_style=2, join_style=1, resolution=8))
+                outline = max(pieces(cut), key=lambda g: g.area) if not cut.is_empty else cut
         if f.get("clip_box"):   # e.g. a tower over one end of the podium: [x_min, y_min, x_max, y_max]
             outline = outline.intersection(box(*map(float, f["clip_box"])))
             outline = max(pieces(outline), key=lambda g: g.area) if not outline.is_empty else outline
@@ -419,19 +421,24 @@ def cmd_build(a):
             sys.exit(f"ERROR: {spec_path}: missing '{key}'")
     ftf = float(spec.get("floor_to_floor_m", 3.6))
     seen = {}
-    fr = spec.get("front") or {}
-    if fr.get("path"):
-        # front: {path: [the outline's street-side points, left to right], smooth: true}
-        # smooth = the map's straight pieces become one smooth curve (the same curve the facade kit uses)
+    # front: {path: [the outline's street-side points, left to right], smooth: true}
+    # back:  {path: [the outline's back points, right to left as seen from the street], smooth: true} - only when the
+    #        back mirrors the front (galleries on both sides; floors then take back_setback_m like front_setback_m).
+    # smooth = the map's straight pieces become one smooth curve (the same curve the facade kit uses)
+    for side in ("front", "back"):
+        fr = spec.get(side) or {}
+        if not fr.get("path"):
+            continue
         path = [tuple(map(float, q)) for q in fr["path"]]
         out = [tuple(map(float, q)) for q in spec["footprint"]["outline"]]
         n = len(path)
-        at = next((i for i in range(len(out) - n + 1) if out[i:i + n] == path), None)
+        near = lambda a, b: abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6   # the end the front curve shares
+        at = next((i for i in range(len(out) - n + 1) if all(near(out[i + j], path[j]) for j in range(n))), None)
         if at is None:
-            sys.exit("ERROR: front.path must be a run of consecutive points of footprint.outline, in the same order")
+            sys.exit(f"ERROR: {side}.path must be a run of consecutive points of footprint.outline, in the same order")
         curve = smooth_path(path, 0.5) if fr.get("smooth") else path
         spec["footprint"] = {**spec["footprint"], "outline": [list(q) for q in out[:at] + curve + out[at + n:]]}
-        spec["_front_line"] = LineString(curve)
+        spec[f"_{side}_line"] = LineString(curve)
     for i, f in enumerate(spec["floors"]):
         # an open atrium (corridor.atrium_m) is a hole in every floor except the lowest one listed, unless `atrium:` says otherwise
         f = {**f, "_atrium": bool(f.get("atrium", i > 0))}

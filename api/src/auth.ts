@@ -21,6 +21,10 @@ export const ROLES = {
   penaltyDecide: ['admin', 'manager'],
   parking: ['admin', 'manager', 'parking'],
   admin: ['admin'],
+  expense: ['admin', 'manager', 'accountant'],                 // record expenses, petty cash, purchases, government bills
+  moneyView: ['admin', 'manager', 'accountant', 'auditor'],    // see those, the owners and the reports
+  assets: ['admin', 'manager', 'maintenance'],                 // items, assignment / return, repairs
+  documents: ['admin', 'manager', 'accountant', 'auditor'],    // open tenant documents (IDs, contracts: personal)
   visitorView: ['admin', 'manager', 'accountant', 'collector', 'maintenance', 'parking', 'auditor', 'visitor'],
 } satisfies Record<string, Role[]>;
 
