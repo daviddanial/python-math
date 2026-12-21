@@ -1,0 +1,16 @@
+{
+  "name": "destabet-3d-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "optimize": "node optimize.mjs",
+    "validate": "node validate.mjs"
+  },
+  "dependencies": {
+    "@gltf-transform/cli": "^4",
+    "@gltf-transform/core": "^4",
+    "@gltf-transform/extensions": "^4",
+    "@gltf-transform/functions": "^4",
+    "meshoptimizer": "^1"
+  }
+}

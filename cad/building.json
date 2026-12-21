@@ -1,0 +1,15 @@
+{
+  "building": "destabet",
+  "name": "Desta bet",
+  "units_of_measure": "meters",
+  "floor_to_floor_m": 3.6,
+  "slab_thickness_m": 0.25,
+  "unit_height_m": 3.0,
+  "floors": [
+    { "key": "ground", "name": "Ground Floor", "dxf": "FLR_ground.dxf", "elevation_m": 0.0 },
+    { "key": "1", "name": "Floor 1", "dxf": "FLR_1.dxf", "elevation_m": 3.6 },
+    { "key": "2", "name": "Floor 2", "dxf": "FLR_2.dxf", "elevation_m": 7.2 },
+    { "key": "3", "name": "Floor 3", "dxf": "FLR_3.dxf", "elevation_m": 10.8 },
+    { "key": "4", "name": "Floor 4", "dxf": "FLR_4.dxf", "elevation_m": 14.4 }
+  ]
+}

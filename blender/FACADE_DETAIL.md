@@ -1,0 +1,131 @@
+# Detailed architectural facade (Blender → three.js)
+
+`blender/facade_kit.py` turns the simple massing model (boxes for floors, units and a glass skin) into a
+recognisable building:
+
+- a curtain wall made of real glass panels, mullions and transoms;
+- white aluminium bands and corner cladding with real depth, bevels and panel seams;
+- one shopfront object per shop;
+- galleries with dark slab edges, glass railings and downlit ceilings;
+- the roof overhang.
+
+Everything is generated from a **spec file** in which every number says where it came from.
+Nothing is sculpted or painted on.
+
+It is part of `scripts/build_3d.sh --rough …` (step 4b) whenever a `facade_spec.yaml` sits next to the rough spec.
+For Bole Medhanialem: `projects/medhanialem/facade_spec.yaml`.
+
+## 1. Rules (read before changing anything)
+
+1. **Reference photos first.** Read every value off the photos, and only the owner's own photos:
+   `projects/<name>/photos/ref*.jpg`, listed in `reference_photos:`. Write down what each photo shows.
+   Never use stock or Google Maps contributor photos.
+2. **Say where each number comes from.** Write it as `{v: 1.4, src: PHOTO, note: "…"}`:
+   - `MAP`: from the map outline;
+   - `MEASURED`: taped or paced on site;
+   - `PHOTO`: proportion read off a photo and scaled from a known size;
+   - `ASSUMED`: not visible anywhere.
+
+   The kit writes `3d-build/<code>_facade_report.md` with the full list and a count per source.
+   **Do not invent** what cannot be seen: leave it `ASSUMED` and say so.
+3. **Never rename or touch** `BLD_*`, `FLR_*`, `UNIT_*`, `SLAB_*` or `MAT_UNIT_*`. The app's clicks and status colours depend on them.
+   The kit only adds objects. It also removes the plain `SHELL_Facade*` skin it replaces, and its own earlier output.
+4. **No brand names or logos.** Sign boards are blank (`SIGN_SHOP_*`, three plain colours seen on the photos).
+   To show a real sign, you need the tenant's permission. Then give that one `SIGN_` object its own material with the sign image.
+5. **The geometry must fit the massing.** Gallery depth (`podium.shop_setback`) must equal `front_setback_m` in the rough spec,
+   and the front curve must equal its `front.path` (same smoothing: `cad/front_curve.py`).
+   Otherwise unit boxes poke through the galleries.
+
+## 2. What the kit makes
+
+| Object (glTF node) | What | Collection |
+|---|---|---|
+| `SHELL_Tower_CurtainGlass`, `…Frames`, `…Interior` | panel glass (spandrel row + 2 vision rows per floor), mullions, transoms, dark interior behind | `FACADE_KIT_Tower_Glass` |
+| | `tower.glass_from_floor: "4"` brings the tower glass down one podium floor; the podium's glazed band and roof edge then stop at the tower (`runs_clear`) | |
+| `SHELL_Tower_Bands` | stepped white bands (Bevel modifier) | `FACADE_KIT_Tower_Aluminium` |
+| `SHELL_Tower_CornerColumn` | one row of panels round the corner, **Array** modifier up the height, Bevel | 〃 |
+| `SHELL_Tower_Cladding`, `…CladdingSlot`, `…EdgeFins`, `…CrownFins`, `…CrownGlass` | white panel sides with seams, glass slot, edge brackets, crown floor | 〃 |
+| `SHELL_Roof_Overhang`, `…OverhangRibs` | flared overhang: copper underside, white edge, light insets, ribs | `FACADE_KIT_Roof` |
+| `SHELL_Gallery_Slabs`, `…Railings`, `…Columns` | gallery floors and ceilings, near-black slab edges, downlights, glass railings with steel posts, handrail and shoe, white columns | `FACADE_KIT_Galleries` |
+| `SHELL_Podium_GlazedFloor`, `SHELL_Podium_Walls` | green glazed top floor, plain back and side walls | |
+| `SHOP_<FLOOR>_<nn>` (child of `FLR_<key>`) | **one per shop**: perimeter and division frames, clear glass, double door with pull handles, clerestory, bulkhead, shallow lit display | `FACADE_KIT_Shopfronts` |
+| `SIGN_SHOP_<FLOOR>_<nn>` | its blank sign board | 〃 |
+| `GUIDE_PodiumFront` | the front as an editable **Bezier** curve (`REF_FACADE_GUIDES`, never exported) | |
+
+There is one object per family, with few materials, so the three.js scene stays at about 500 draw calls.
+Medhanialem: 1.7 MB GLB, about 140 k triangles.
+Shops are separate objects so they can be clicked.
+
+**Shop ↔ unit.** With `shops.modules: per_unit`, each stretch of the front where one unit stands behind the glass becomes one shop.
+Its extras say `kind: "shopfront", unit_number: "G02"`.
+In the app, clicking a shopfront selects that unit, and "Hide facade" hides all shopfronts.
+Shopfronts follow the units, so with the real unit list the shopfronts move to the real shop boundaries on the next build.
+
+## 3. Materials (PBR, exported to glTF as metallic/roughness, alpha blend, emissive)
+
+| Material | Look |
+|---|---|
+| `MAT_CW_GLASS` / `MAT_CW_SPANDREL` | blue-green reflective glass (metallic 0.55, roughness 0.06, alpha 0.9) / darker spandrel |
+| `MAT_CW_INTERIOR` | near-black plane 0.12 m behind the glass = interior depth |
+| `MAT_ALU_WHITE` / `MAT_ALU_FRAME` | coated white aluminium / dark anodised frames |
+| `MAT_SHOP_GLASS`, `MAT_RAILING_GLASS` | clear glass (railing glass double-sided) |
+| `MAT_SLAB_EDGE`, `MAT_SHOP_FASCIA` | near-black edges and bulkheads |
+| `MAT_SOFFIT_COPPER` | brown/copper overhang underside |
+| `MAT_DOWNLIGHT`, `MAT_SOFFIT_INSET_LIGHT`, `MAT_SHOP_INTERIOR` | emissive (strip lights, lit shops) |
+
+The glass must reflect in three.js. The app gives facade materials a sky reflection map made in the browser:
+`skyEnv()` in `web/src/three/Building.tsx`, with no HDR download. Unit colours are left untouched.
+No `KHR_materials_transmission`: it doubles the render cost on phones.
+
+## 4. Run it
+
+```bash
+# whole pipeline (needs the API for the unit list):
+scripts/project.sh medhanialem model
+# or step by step on an existing build:
+python blender/facade_kit.py --blend 3d-build/medhanialem.blend --layout 3d-build/layout.json --spec projects/medhanialem/facade_spec.yaml
+python blender/stamp_and_export.py --blend 3d-build/medhanialem.blend 3d-build/medhanialem_raw.glb --building medhanialem
+node tools/optimize.mjs 3d-build/medhanialem_raw.glb 3d-build/medhanialem_opt.glb
+node tools/validate.mjs 3d-build/medhanialem_opt.glb 3d-build/api_layout.json   # demo units: "OK: 153 units, 64 shop fronts"
+# check renders, about 40 s per view on 4 CPU cores (5 min for all 7):
+python blender/render_views.py --blend 3d-build/medhanialem.blend --out 3d-build/renders
+```
+
+(`python` = a Python with the `bpy` module, or use `blender -b FILE.blend -P script.py -- args`.)
+
+`render_views.py` renders these views:
+- `front`, `three_quarter`, `closeup_glass`, `closeup_shops`;
+- `photo1_below`, `photo2_roundabout`, `photo3_corner_up`, the three reference viewpoints.
+
+Lay each one beside its photo (Pillow only; `--overlay 0.5` adds a blended panel):
+```bash
+python3 tools/compare_sheet.py projects/medhanialem/photos/ref1_front_low.jpg 3d-build/renders/photo1_below.jpg 3d-build/renders/compare1.jpg --title "Photo 1"
+```
+Keep comparison sheets in `3d-build/` (not in git, never in the app): they contain the photos, which show other businesses' signs.
+The photos themselves are kept out of git too (`.gitignore`: `projects/*/photos/*.jpg`); copy them to the VPS by hand.
+
+**Ready-made for Medhanialem** (demo units, built with this kit): `projects/medhanialem/3d/`
+- `medhanialem.blend`: open in desktop Blender (collections `FACADE_KIT_*`, Bezier `GUIDE_PodiumFront`);
+- `medhanialem_demo.glb`: the optimized app model (what `scripts/project.sh medhanialem model` publishes without Blender);
+- `facade_report.md`: every value with its source;
+- `renders/`: the 7 views above.
+
+## 5. Check before publishing
+
+- [ ] The report has no `ASSUMED` value that a photo could answer.
+- [ ] Side-by-side renders:
+  - band lengths and levels match the photo;
+  - the corner column has the right width and panel grid;
+  - the gallery edges and railings are at the right floors;
+  - the glazed floor colour is right;
+  - the overhang is on the right floor.
+- [ ] `validate.mjs` reports OK, with N shopfronts.
+- [ ] GLB ≤ 8 MB. In the app, "Hide facade" shows the units, and clicking a shopfront opens its unit.
+- [ ] In Blender, change one band length in the spec and rebuild. Only that band changes.
+
+## 6. Editing in desktop Blender (and sculpting)
+
+The spec is the source of truth: change a value and re-run the kit.
+For a one-off tweak, edit the generated objects directly. A re-run replaces them, so put lasting changes in the spec.
+Use sculpting only for organic parts the kit cannot describe (trees, a statue, irregular rock). Never use it for regular façade elements.
+Put such pieces in their own `SHELL_` object (non-clickable) and keep them light.

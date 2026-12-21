@@ -1,0 +1,13 @@
+.env
+3d-build/
+.venv-cad/
+cad/drawings/*.dxf
+cad/photos/*.jpg
+cad/photos/*.jpeg
+cad/photos/*.png
+node_modules/
+__pycache__/
+projects/*/photos/*.jpg
+projects/*/photos/*.jpeg
+projects/*/photos/*.png
+projects/*/.env

@@ -1,0 +1,61 @@
+# DESTABET test stack: Postgres + API + web (nginx serves the SPA, proxies /api, serves /models).
+#   cp .env.example .env  (or scripts/gen_env.sh)  &&  docker compose up -d --build
+# HTTPS with a real domain:  docker compose --profile https up -d   (set DOMAIN in .env, point DNS A record at the VPS)
+services:
+  db:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "timezone=Africa/Addis_Ababa"]
+    environment:
+      POSTGRES_DB: destabet
+      POSTGRES_USER: destabet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      TZ: Africa/Addis_Ababa
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U destabet -d destabet"]
+      interval: 5s
+      retries: 20
+    ports: ["127.0.0.1:${DB_PORT:-5433}:5432"]   # localhost only: for psql / tests on the VPS
+    restart: unless-stopped
+
+  api:
+    build: { context: ., dockerfile: api/Dockerfile }
+    environment:
+      DATABASE_URL: postgres://destabet:${POSTGRES_PASSWORD}@db:5432/destabet
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      SEED_TEST_DATA: ${SEED_TEST_DATA:-false}
+      COMPANY_CODE: ${COMPANY_CODE:-DESTABET}
+      COMPANY_NAME: ${COMPANY_NAME:-Desta bet}
+      BUILDING_CODE: ${BUILDING_CODE:-destabet}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      TZ: Africa/Addis_Ababa
+      # SMS rent reminders (docs/SMS.md). none = queue + CSV export for Ethio Telecom group SMS. Keys only in .env, never in git.
+      SMS_PROVIDER: ${SMS_PROVIDER:-none}
+      SMS_API_URL: ${SMS_API_URL:-}
+      SMS_API_TOKEN: ${SMS_API_TOKEN:-}
+      SMS_SENDER: ${SMS_SENDER:-}
+      SMS_IDENTIFIER: ${SMS_IDENTIFIER:-}
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
+  web:
+    build: { context: ., dockerfile: web/Dockerfile }
+    ports: ["${WEB_PORT:-8088}:80"]
+    volumes: ["./3d-build/published:/usr/share/nginx/models:ro"]
+    depends_on: [api]
+    restart: unless-stopped
+
+  caddy:
+    profiles: [https]
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN:-}" }
+    volumes: ["./scripts/Caddyfile:/etc/caddy/Caddyfile:ro", "caddydata:/data"]
+    depends_on: [web]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  caddydata:
