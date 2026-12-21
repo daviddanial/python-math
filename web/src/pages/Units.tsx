@@ -32,6 +32,10 @@ function UnitList({ onMap3d, initialSearch = '' }: { onMap3d?: (unitNumber: stri
 
   async function save() {
     if (!edit) return;
+    if (edit.underMaintenance && !edit.problems.trim()) {
+      setErr('Under maintenance needs a reason — write it in "Reason for maintenance" (e.g. water leak, ceiling repair).');
+      return;
+    }
     const body = {
       floorId: edit.floorId, unitNumber: edit.unitNumber.trim().toUpperCase(), rentGross: Number(edit.rentGross),
       sizeM2: edit.sizeM2 === '' ? null : Number(edit.sizeM2), equipment: edit.equipment || null, problems: edit.problems || null,
@@ -101,7 +105,9 @@ function UnitList({ onMap3d, initialSearch = '' }: { onMap3d?: (unitNumber: stri
           <Field label="Size (m²)" hint="At least 1 m²"><input type="number" step="0.01" value={edit.sizeM2} onChange={(e) => setEdit({ ...edit, sizeM2: e.target.value })} /></Field>
           <Field label="Rent with VAT (ETB)*"><input type="number" step="0.01" value={edit.rentGross} onChange={(e) => setEdit({ ...edit, rentGross: e.target.value })} /></Field>
           <Field label="Available Equipments"><input value={edit.equipment} onChange={(e) => setEdit({ ...edit, equipment: e.target.value })} /></Field>
-          <Field label="Problems"><input value={edit.problems} onChange={(e) => setEdit({ ...edit, problems: e.target.value })} /></Field>
+          {edit.underMaintenance
+            ? <Field label="Reason for maintenance*" hint="Asked when a unit is put under maintenance — fix it before renting again"><input value={edit.problems} onChange={(e) => setEdit({ ...edit, problems: e.target.value })} placeholder="e.g. water leak in the ceiling" /></Field>
+            : <Field label="Problems"><input value={edit.problems} onChange={(e) => setEdit({ ...edit, problems: e.target.value })} /></Field>}
           <label className="check"><input type="checkbox" checked={edit.underMaintenance} onChange={(e) => setEdit({ ...edit, underMaintenance: e.target.checked })} /> Under maintenance</label>
           <ErrorBox error={err} />
           <button onClick={save}>Save</button>

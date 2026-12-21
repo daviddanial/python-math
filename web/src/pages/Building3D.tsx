@@ -67,6 +67,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const [modelUnits, setModelUnits] = useState<string[]>([]);
   const [siteUrl, setSiteUrl] = useState<string | null>(null);
   const [showSite, setShowSite] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);   // red unit numbers + floor names on the 3D model
   useEffect(() => { // Sculta site model (roads, kerbs, islands, neighbours), if published next to the building model
     const u = model.data?.url; if (!u) return;
     const su = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_site.glb');
@@ -173,6 +174,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
       <div className="toolbar">
         <h2>{title}</h2>
         <label className="check"><input type="checkbox" checked={hideShell} onChange={(e) => setHideShell(e.target.checked, true)} /> Hide facade</label>
+        <label className="check"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> Numbers</label>
         {siteUrl && <label className="check"><input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Site</label>}
         {siteUrl && showSite && <span className="muted" style={{ fontSize: 11 }}>Map © OpenStreetMap contributors (ODbL)</span>}
         {canEdit && <button className={editing ? 'active' : 'secondary'} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); }}>
@@ -197,6 +199,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                 <Bounds fit clip observe margin={1.2}>
                   <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
                     look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
+                    labels={showLabels} floorNames={Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name]))}
                     onFloorPoint={drawing && tool !== 'pencil' ? addPoint : undefined}
                     onFloorPointerDown={drawing && tool === 'pencil' ? pencilDown : undefined}
                     onFloorPointerMove={drawing && tool === 'pencil' ? pencilMove : undefined}

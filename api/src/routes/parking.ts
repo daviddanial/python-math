@@ -100,11 +100,15 @@ export function parkingRoutes(app: FastifyInstance, db: Db) {
     if (!t.rowCount) throw new HttpError(404, 'not_found', 'Tenant not found');
     const dup = await customerVehicle(db, req.user.companyId, b.plate);
     if (dup) throw new HttpError(409, 'duplicate_plate', `Plate ${b.plate} is already registered`);
+    // One car per tenant unit is registered with a pass; any further car pays the visitor (non-tenant) tariff.
+    const cnt = await db.query('SELECT count(*)::int AS n FROM vehicle WHERE tenant_id = $1 AND deleted_at IS NULL', [b.tenantId]);
+    const extra = (cnt.rows[0]?.n ?? 0) >= 1;
+    const passUntil = extra ? '2000-01-01' : (b.passUntil ?? null);
     const { rows } = await db.query(
       `INSERT INTO vehicle (tenant_id, plate, car_name, color, pass_until) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-      [b.tenantId, b.plate, b.carName ?? null, b.color ?? null, b.passUntil ?? null]);
-    await audit(db, req.user.sub, 'vehicle', rows[0].id, 'create', undefined, b);
-    return reply.status(201).send(rows[0]);
+      [b.tenantId, b.plate, b.carName ?? null, b.color ?? null, passUntil]);
+    await audit(db, req.user.sub, 'vehicle', rows[0].id, 'create', undefined, { ...b, extra });
+    return reply.status(201).send({ ...rows[0], extra });
   });
 
   app.delete('/api/v1/parking/vehicles/:id', { preHandler: allow(ROLES.property) }, async (req, reply) => {

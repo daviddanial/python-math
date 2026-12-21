@@ -314,9 +314,11 @@ function CustomerCars() {
   const [adding, setAdding] = useState(false);
   const [f, setF] = useState({ tenantId: '', plate: '', carName: '', color: '', passUntil: '' });
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   async function add() {
     try {
-      await api('/parking/vehicles', { method: 'POST', body: { tenantId: Number(f.tenantId), plate: f.plate, carName: f.carName || null, color: f.color || null, passUntil: f.passUntil || null } });
+      const r = await api<{ extra?: boolean }>('/parking/vehicles', { method: 'POST', body: { tenantId: Number(f.tenantId), plate: f.plate, carName: f.carName || null, color: f.color || null, passUntil: f.passUntil || null } });
+      setNote(r?.extra ? 'This is a 2nd car for the same tenant — it pays the visitor (non-tenant) tariff, no pass.' : null);
       setAdding(false); setErr(null); setF({ tenantId: '', plate: '', carName: '', color: '', passUntil: '' }); reload();
     } catch (e) { setErr((e as Error).message); }
   }
@@ -329,6 +331,8 @@ function CustomerCars() {
       <div className="toolbar"><button className="cta" onClick={() => setAdding(true)}>+ Register customer car</button>
         <span className="muted">{data ? `${data.length} cars, ${data.filter((v) => v.passValid).length} with a valid pass` : ''}</span></div>
       <ErrorBox error={error} />
+      {note && <p className="notice">{note}</p>}
+      <p className="muted">One car per unit is included (registered with a pass). A further car for the same tenant pays the visitor (non-tenant) tariff.</p>
       <CardTable>
         <thead><tr><th>Car Plate</th><th>Tenant</th><th>Unit</th><th>Car</th><th>Pass until</th><th>Actions</th></tr></thead>
         <tbody>{data?.map((v) => (

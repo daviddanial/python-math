@@ -154,7 +154,8 @@ function DraftMesh({ d, overlayY }: { d: Draft; overlayY: number }) {
 }
 
 export function Building({ url, status, selected, cutawayAbove, hideShell, onPick, onInfo, palette = STATUS_COLORS,
-  links = [], shapes = [], draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null }: {
+  links = [], shapes = [], draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null,
+  labels = false, floorNames = {} }: {
   look?: Look;
   planFloor?: string | null;     // drawing: look straight down on this floor, with a 1 m grid
   links?: MapLink[];             // model piece → another unit (merged) or hidden
@@ -164,6 +165,8 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   onFloorPointerDown?: (p: FloorPoint) => void;  // pencil tool: press on the floor
   onFloorPointerMove?: (p: FloorPoint) => void;  // pencil tool: drag across the floor
   onFloorPointerUp?: () => void;
+  labels?: boolean;              // red unit numbers (+ floor names) shown on the 3D model
+  floorNames?: Record<string, string>;
   palette?: Record<string, string>; // colours per status (the visitor page uses free = green, everything else grey)
   url: string;
   status: Record<string, DisplayStatus>;
@@ -375,6 +378,45 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     const p = f.worldToLocal(e.point.clone());
     return { floorKey: key, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100, slabTop: index.slabTop.get(key) ?? 0 };
   };
+
+  // red unit numbers (e.g. 301, 302) and floor names drawn as sprites on the 3D model
+  useEffect(() => {
+    if (!labels) return;
+    const made: THREE.Sprite[] = [];
+    const make = (text: string, color: string, size: number) => {
+      const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+      const ctx = c.getContext('2d')!;
+      ctx.font = `bold ${text.length > 5 ? 50 : 86}px system-ui, Arial, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeText(text, 128, 66); ctx.fillStyle = color; ctx.fillText(text, 128, 66);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+      s.scale.set(size * 2, size, 1); s.renderOrder = 20;
+      return s;
+    };
+    const box = new THREE.Box3();
+    index.unitMeshes.forEach((meshes, unit) => {
+      const fk = index.unitFloor.get(unit); const fo = fk ? index.floorObjs.get(fk) : null;
+      if (!fo) return;
+      fo.updateWorldMatrix(true, false);
+      box.makeEmpty(); meshes.forEach((m) => box.expandByObject(m));
+      if (box.isEmpty()) return;
+      const ctr = box.getCenter(new THREE.Vector3());
+      const pos = new THREE.Vector3(ctr.x, box.max.y + 0.3, ctr.z);
+      fo.worldToLocal(pos);
+      const s = make(unit, '#e02424', 3.0);
+      s.position.copy(pos); fo.add(s); made.push(s);
+    });
+    index.floorBox.forEach((bx, fk) => {
+      const name = floorNames[fk]; if (!name) return;
+      const fo = index.floorObjs.get(fk); if (!fo) return;
+      const s = make(name, '#123a6b', 3.2);
+      s.position.set(bx.min.x + 2.5, bx.max.y + 1.6, bx.max.z + 0.6);
+      fo.add(s); made.push(s);
+    });
+    return () => { made.forEach((s) => { s.parent?.remove(s); s.material.map?.dispose(); s.material.dispose(); }); };
+  }, [index, labels, JSON.stringify(floorNames)]);
 
   return (
     <>
