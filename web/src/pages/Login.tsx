@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import * as THREE from 'three';
-import { Canvas, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, setToken } from '../lib/api';
 import type { Branding } from '../lib/types';
 import { ErrorBox, Field } from '../ui';
-import { Building, type DisplayStatus } from '../three/Building';
+
+const LoginScene = lazy(() => import('../three/LoginScene'));
 
 /** Building photos (up to 3, set by the admin in Settings) cross-fade every 8 s; the Medhanialem login also plays the
  *  two building clips after them (they advance when they end). Respects "reduce motion". */
@@ -49,37 +47,6 @@ export function Slideshow({ branding, className = '' }: { branding: Branding | n
   );
 }
 
-// Showcase colours for the login 3D: lit shop fronts (warm lights, one per room), no status colours.
-const SHOWCASE: Record<string, string> = {
-  free: '#ffd98a', occupied: '#ffe8b8', rent_due_soon: '#fff4dc', rent_overdue: '#ffcf73',
-  contract_expired: '#ffddab', under_maintenance: '#d7ecff', unknown: '#c9d6e6',
-};
-const LIT_KEYS: DisplayStatus[] = ['free', 'occupied', 'rent_due_soon', 'rent_overdue', 'contract_expired', 'under_maintenance'];
-const litKey = (unit: string) => { let h = 0; for (const ch of unit) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return LIT_KEYS[h % LIT_KEYS.length]; };
-
-/** Frames the whole building from the scene bounds: camera front-right-above, orbit target at the model centre. */
-function AutoFrame({ loaded }: { loaded: boolean }) {
-  const scene = useThree((s) => s.scene);
-  const camera = useThree((s) => s.camera);
-  const controls = useThree((s) => s.controls) as { target: THREE.Vector3; update: () => void } | null;
-  useEffect(() => {
-    if (!loaded) return;
-    const box = new THREE.Box3().setFromObject(scene);
-    if (box.isEmpty()) return;
-    const c = box.getCenter(new THREE.Vector3());
-    const sz = box.getSize(new THREE.Vector3());
-    const r = Math.hypot(sz.x, sz.y, sz.z) / 2;
-    const fov = ((camera as THREE.PerspectiveCamera).fov ?? 32) * Math.PI / 180;
-    const d = (r / Math.sin(fov / 2)) * 1.14;
-    const dir = new THREE.Vector3(0.5, 0.42, 1).normalize();
-    const ty = c.y - r * 0.28;   // aim a bit below centre so the building sits above the sign-in card
-    camera.position.set(c.x + dir.x * d, c.y + dir.y * d, c.z + dir.z * d);
-    camera.lookAt(c.x, ty, c.z);
-    if (controls) { controls.target.set(c.x, ty, c.z); controls.update(); }
-  }, [loaded, scene, camera, controls]);
-  return null;
-}
-
 /** Login: photo slideshow on the left, live 3D building on the right (drag / zoom), glass card at the bottom. */
 export function Login({ onDone }: { onDone: () => void }) {
   const [username, setUsername] = useState('');
@@ -98,32 +65,13 @@ export function Login({ onDone }: { onDone: () => void }) {
     } catch (err) { setError((err as Error).message); }
   }
   const model = branding?.model ?? null;
-  const [loaded, setLoaded] = useState(false);
-  const [showStatus, setShowStatus] = useState<Record<string, DisplayStatus>>({});
   return (
     <div className="login-page login-split">
       <div className="login-left">
         <Slideshow branding={branding} />
       </div>
       <div className="login-right">
-        {model && (
-          <div className="login-3d" aria-label="3D building preview">
-            <Canvas camera={{ position: [40, 40, 120], fov: 32, far: 2000 }} dpr={[1, 2]}>
-              <hemisphereLight args={['#ffffff', '#b9c2cf', 0.6]} />
-              <ambientLight intensity={0.5} />
-              <directionalLight position={[20, 40, 10]} intensity={1.1} />
-              <Building url={model.url} status={showStatus} palette={SHOWCASE} selected={null} cutawayAbove={null} hideShell={false} onPick={() => {}} look="soft"
-                onInfo={(i) => {
-                  if (i.modelUnits.length) {
-                    setLoaded(true);
-                    setShowStatus((s) => Object.keys(s).length ? s : Object.fromEntries(i.modelUnits.map((u) => [u, litKey(u)])));
-                  }
-                }} />
-              <AutoFrame loaded={loaded} />
-              <OrbitControls makeDefault enablePan={false} enableZoom autoRotate autoRotateSpeed={0.5} />
-            </Canvas>
-          </div>
-        )}
+        {model && <Suspense fallback={null}><LoginScene url={model.url} /></Suspense>}
         <form className="login glass" onSubmit={submit}>
           <h2>Sign in</h2>
           <p className="muted" style={{ margin: 0 }}>Sign in to manage the property</p>

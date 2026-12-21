@@ -4,17 +4,17 @@ import { useLoad } from './lib/useLoad';
 import { Icon, type IconName } from './icons';
 import { QuickSearch, type Jump } from './QuickSearch';
 import { BarFallback, Toaster, TopBar } from './ui';
-import { Assets } from './pages/Assets';
-import { Floors } from './pages/Floors';
+const Assets = lazy(() => import('./pages/Assets').then((m) => ({ default: m.Assets })));
+const Floors = lazy(() => import('./pages/Floors').then((m) => ({ default: m.Floors })));
+const MoneyOut = lazy(() => import('./pages/MoneyOut').then((m) => ({ default: m.MoneyOut })));
+const Parking = lazy(() => import('./pages/Parking').then((m) => ({ default: m.Parking })));
+const Penalties = lazy(() => import('./pages/Penalties').then((m) => ({ default: m.Penalties })));
+const Reports = lazy(() => import('./pages/Reports').then((m) => ({ default: m.Reports })));
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+const Tenants = lazy(() => import('./pages/Tenants').then((m) => ({ default: m.Tenants })));
+const Units = lazy(() => import('./pages/Units').then((m) => ({ default: m.Units })));
+const Utility = lazy(() => import('./pages/Utility').then((m) => ({ default: m.Utility })));
 import { Login } from './pages/Login';
-import { MoneyOut } from './pages/MoneyOut';
-import { Parking } from './pages/Parking';
-import { Penalties } from './pages/Penalties';
-import { Reports } from './pages/Reports';
-import { Settings } from './pages/Settings';
-import { Tenants } from './pages/Tenants';
-import { Units } from './pages/Units';
-import { Utility } from './pages/Utility';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
 const Visitor = lazy(() => import('./pages/Visitor').then((m) => ({ default: m.Visitor })));
@@ -115,6 +115,7 @@ function Shell() {
         )}
         {/* "Opening a module: fade" (owner's pick): the new page fades in, about 0.25 s; none with "reduce motion" */}
         <main key={page} className="page-in">
+          <Suspense fallback={<BarFallback />}>
           {page === 'dashboard' && <Suspense fallback={<BarFallback />}><Dashboard key={mapUnit ?? ''} editUnit={mapUnit} canEdit={canProperty}
             onOpenTenants={() => { setTenantFilter('late'); go('tenants'); }} /></Suspense>}
           {page === 'tenants' && <Tenants key={`${tenantFilter}|${jumpQ}`} initialFilter={tenantFilter} initialSearch={jumpQ} role={role ?? ''} />}
@@ -127,6 +128,7 @@ function Shell() {
           {page === 'parking' && <Parking companyName={me.data?.company.name ?? ''} />}
           {page === 'assets' && <Assets role={role ?? ''} />}
           {page === 'settings' && <Settings />}
+          </Suspense>
         </main>
       </div>
     </div>
