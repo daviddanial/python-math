@@ -16,6 +16,9 @@
 #         BUILDING  building code (default: BUILDING_CODE from .env, else destabet)
 #         FACADE_SPEC  detailed facade spec for blender/facade_kit.py (default: facade_spec.yaml next to the rough
 #                   spec, e.g. projects/medhanialem/facade_spec.yaml; FACADE_SPEC=none to skip). See blender/FACADE_DETAIL.md
+#         SITE_GLB     surroundings shown behind the building in the 3D view (roads, roundabout, neighbours, trees;
+#                   from cad/site_from_map.py -> cad/site_to_sculta.py). Default: 3d/site.glb next to the rough spec,
+#                   or site.glb next to the --publish FILE. SITE_GLB=none to leave it out. Never clickable.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 cd "$ROOT"
@@ -48,7 +51,8 @@ case "$MODE" in
     step "2/8 NO-AutoCAD mode: rough spec $SPEC (approximate geometry, real unit numbers)"
     step "3/8 rough spec -> layout.json (+ straightened facade photos; checks DB match)"
     "$PYTHON" cad/rough_to_layout.py build "$SPEC" "$OUT/layout.json" --expect "$OUT/api_layout.json"
-    [ -z "${FACADE_SPEC:-}" ] && [ -f "$(dirname "$SPEC")/facade_spec.yaml" ] && FACADE_SPEC="$(dirname "$SPEC")/facade_spec.yaml" ;;
+    [ -z "${FACADE_SPEC:-}" ] && [ -f "$(dirname "$SPEC")/facade_spec.yaml" ] && FACADE_SPEC="$(dirname "$SPEC")/facade_spec.yaml"
+    [ -z "${SITE_GLB:-}" ] && [ -f "$(dirname "$SPEC")/3d/site.glb" ] && SITE_GLB="$(dirname "$SPEC")/3d/site.glb" ;;
   --sample|"")
     if [ "$MODE" = "--sample" ]; then
       step "2/8 generate SAMPLE drawings (invented geometry, real unit numbers)"
@@ -63,6 +67,7 @@ case "$MODE" in
     [ -f "$SRC" ] || { echo "ERROR: $SRC not found" >&2; exit 1; }
     step "2/8 ready-made model $SRC (no Blender, no optimize: it is already optimized)"
     cp "$SRC" "$OUT/${BUILDING}_final.glb"
+    [ -z "${SITE_GLB:-}" ] && [ -f "$(dirname "$SRC")/site.glb" ] && SITE_GLB="$(dirname "$SRC")/site.glb"
     # geometry_source from the model's building node (rough | cad | manual)
     GEOM=$(python3 - "$SRC" <<'PY'
 import json, struct, sys
@@ -94,13 +99,16 @@ else
 fi
 
 if [ -n "${FACADE_SPEC:-}" ] && [ "$FACADE_SPEC" != none ]; then
-  step "4b/8 Blender: architectural facade from $FACADE_SPEC (glass, aluminium, shop fronts, galleries, roof)"
+  step "4b/8 Blender: architectural facade from $FACADE_SPEC (glass, aluminium, shop fronts, galleries, roof) + interior"
   BL="$OUT/${BUILDING}.blend"
+  # interior_kit.py: atrium railings, columns, glass vault, marble corridors (only when the spec has `interior:`)
   if [ -n "${BLENDER_PY:-}" ]; then
     "$BLENDER_PY" blender/facade_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
+    "$BLENDER_PY" blender/interior_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "$BLENDER_PY" blender/stamp_and_export.py --blend "$BL" "$OUT/${BUILDING}_raw.glb" --building "$BUILDING"
   else
     "${BLENDER:-blender}" -b "$BL" -P blender/facade_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
+    "${BLENDER:-blender}" -b "$BL" -P blender/interior_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "${BLENDER:-blender}" -b "$BL" -P blender/stamp_and_export.py -- "$OUT/${BUILDING}_raw.glb" --building "$BUILDING"
   fi
   echo "   check renders (optional, about 5 min on 4 CPU cores): $([ -n "${BLENDER_PY:-}" ] && echo "\$BLENDER_PY" || echo python) blender/render_views.py --blend $BL --out $OUT/renders"
@@ -129,6 +137,17 @@ chmod 644 "$OUT/published/$FILE"   # nginx (web container) must be able to read 
 SHA=$(sha256sum "$OUT/published/$FILE" | cut -d' ' -f1)
 BYTES=$(stat -c %s "$OUT/published/$FILE")
 echo "$FILE  $BYTES bytes  sha256 $SHA"
+# surroundings: merged + compressed (tools/optimize_site.mjs, ~700 KB -> ~150 KB, 9 draw calls) and published as
+# <code>_site.glb next to the model; the 3D view finds it by that name (and adds ?v=<model version> against the cache)
+if [ -n "${SITE_GLB:-}" ] && [ "$SITE_GLB" != none ]; then
+  if [ -f "$SITE_GLB" ]; then
+    node tools/optimize_site.mjs "$SITE_GLB" "$OUT/published/${BUILDING}_site.glb"
+    chmod 644 "$OUT/published/${BUILDING}_site.glb"
+    echo "${BUILDING}_site.glb  $(stat -c %s "$OUT/published/${BUILDING}_site.glb") bytes  (surroundings from $SITE_GLB)"
+  else
+    echo "WARNING: SITE_GLB=$SITE_GLB not found: the 3D view shows the building without its surroundings" >&2
+  fi
+fi
 
 step "8/8 register as the active model"
 GEOM=${GEOM:-$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('geometry_source','cad'))" "$OUT/layout.json")}

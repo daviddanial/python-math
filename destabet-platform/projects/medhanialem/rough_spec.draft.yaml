@@ -19,15 +19,24 @@ footprint:
 
 # [owner photos 2026-12-18] the front is ONE smooth curve: the map's straight pieces are smoothed into it.
 # Same curve as the facade (projects/medhanialem/facade_spec.yaml, blender/facade_kit.py).
+# [owner photos 2026-12-21] the curved galleries stop at the white block on the right end (the "tip"), see `tip`.
 front:
-  path: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5], [75.0, 17.2], [80.2, 25.1]]
+  path: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5]]
   smooth: true
+
+# [owner photos 2026-12-21] "the tip": the right end as seen from the front (the left edge of the photos taken
+# from the roundabout side) is a separate white block with FLAT walls: big windows in white frames, shops on the
+# ground floor, a balcony with a glass railing on the top floor and a flat white roof canopy. No open gallery.
+# The map's straight pieces are kept (no smoothing). Its floors take tip_setback_m (wall zone, balcony on floor 4).
+tip:
+  path: [[67.6, 10.5], [75.0, 17.2], [80.2, 25.1], [74.9, 31.9], [63.9, 34.1]]
+  smooth: false
 
 # [owner 2026-12-21] "The back faces should be mirror of the front": the back has the same open galleries with shop
 # fronts and glass railings. The back wall's map points are smoothed the same way, and the podium floors take
-# back_setback_m like front_setback_m. Right to left as seen from the street; stops at the notch behind the tower.
+# back_setback_m like front_setback_m. Right to left as seen from the street: from the tip block to the notch behind the tower.
 back:
-  path: [[80.2, 25.1], [74.9, 31.9], [63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]]
+  path: [[63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]]
   smooth: true
 
 floor_to_floor_m: 3.8        # ESTIMATE: storeys look slightly taller than 3.5 m on the facade photos
@@ -39,6 +48,12 @@ corridor:
   width_m: 12                # ESTIMATE: shop front to shop front across the hall
   atrium_m: 6                # ESTIMATE: open void in the middle (glass railings, skylight above) -> galleries of ~3 m each side
   atrium_ends_m: 4           # ESTIMATE: gallery/bridge at each end of the void
+  # [owner photos 2026-12-21, inside] the galleries curve round the ends of the void and a glass vault covers it.
+  # ESTIMATE: the void runs between the tower and the tip block, centred in the 34 m depth; check on site.
+  atrium_round_ends: true
+  atrium_from_x_m: 26        # ESTIMATE: clear of the tower (x < 23 m)
+  atrium_to_x_m: 62          # ESTIMATE: stops before the tip block (x > 64 m)
+  atrium_centre_y_m: 17.6    # same line on every floor: between the corridor centres of floors 1-3 (18.15) and 4 (17.05)
 
 # Facade photos: use ONLY photos you took yourself or have written permission to use (README.md §4).
 # One photo for the podium front (covers ground..4 by default), one for the tower front (floors 5..10).
@@ -55,15 +70,16 @@ floors:
   # [owner photos 2026-12-18] ground..3 have OPEN GALLERIES on the street side: the outline (roof edge on the map) is the
   # railing line, the shop fronts stand ~2.5 m behind it (ESTIMATE from the photos). The gallery slabs, dark slab edges,
   # glass railings and shop fronts are made by blender/facade_kit.py.
-  - {key: "ground", name: "Ground Floor", front_setback_m: 2.5, back_setback_m: 2.5}
-  - {key: "1", name: "Floor 1", front_setback_m: 2.5, back_setback_m: 2.5}
-  - {key: "2", name: "Floor 2", front_setback_m: 2.5, back_setback_m: 2.5}
-  - {key: "3", name: "Floor 3", front_setback_m: 2.5, back_setback_m: 2.5}
+  - {key: "ground", name: "Ground Floor", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
+  - {key: "1", name: "Floor 1", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
+  - {key: "2", name: "Floor 2", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
+  - {key: "3", name: "Floor 3", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
   - key: "4"
     name: "Floor 4"
     front_setback_m: 1.5     # ESTIMATE: the green glazed top floor stands a little behind the railing line
     back_setback_m: 1.5      # [owner 2026-12-21] the back mirrors the front
-    atrium: false            # ESTIMATE: glazed top floor sits over the skylight level; set true if the void continues
+    tip_setback_m: 1.5       # [owner photos 2026-12-21] balcony with a glass railing round the tip block's top floor
+    atrium: true             # [owner photos 2026-12-21, inside] the void runs up to the glass vault on the roof
   # [project lead, 2026-12-17] the tall part on the LEFT (as seen from the roundabout) is the same building: 6 more floors above the mall.
   # [owner photos 2026-12-18] its white corner column comes down to the street at the LEFT END of the front, and its
   # glass front follows the same curve, flush with the gallery edge line: the tower glass rises straight from the top

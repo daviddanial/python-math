@@ -14,6 +14,12 @@ reference_photos:
   - {file: photos/ref1_front_low.jpg,   view: "front, from the street below the tower (sunny)", shows: "tower front, stepped bands, corner column, brown roof overhang underside, galleries"}
   - {file: photos/ref2_roundabout.jpg,  view: "from the roundabout, three-quarter (cloudy)",   shows: "whole podium: ground + 3 galleries + green glazed floor, tower crown, white right side"}
   - {file: photos/ref3_corner_up.jpg,   view: "looking up the white corner column",            shows: "corner panel grid, curved galleries, railings, shop fronts, signs, downlights"}
+  # owner's second set (2026-12-21, public map photos; NOT stored here, sizes still scaled from the map):
+  #   front x3 (sunny, cloudy, night): the galleries end at a white block on the right = "the tip"; the tower's right
+  #   part is grey cladding with punched windows; the top floor is green ribbon glass
+  #   tip from the roundabout side x2: flat walls, windows in frames, grey bands, top-floor balcony with glass railing,
+  #   round steel fire-escape cage behind; inside x2: curved galleries round a long void, white columns, glass
+  #   railings on steel posts, black-and-white striped marble floor, glass vault over the void
 
 floor_to_floor: {v: 3.8, src: PHOTO, note: "same as rough_spec; galleries ~3.8 m apart on photo 2"}
 slab_thickness: {v: 0.3, src: ASSUMED}
@@ -21,12 +27,13 @@ slab_thickness: {v: 0.3, src: ASSUMED}
 podium:
   # Street front, left (south end) to right (north end) as seen from the roundabout: the OUTLINE's front points.
   # This is the railing line (the roof edge seen from the air). Smoothed into one curve (same as rough_spec `front`).
-  front_path: {src: MAP, v: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5], [75.0, 17.2], [80.2, 25.1]]}
+  # [owner photos 2026-12-21] the galleries stop at the white tip block: the front path ends where `tip` starts.
+  front_path: {src: MAP, v: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5]]}
   front_smooth: {v: true, src: PHOTO, note: "galleries are one continuous curve on photos 2 and 3"}
   # [owner 2026-12-21] "The back faces should be mirror of the front": the same galleries, shop fronts, glass railings,
   # dark slab edges, glazed top floor and white roof edge along the back wall. Right to left as seen from the street
   # (the building on the path's left, like the front). Must equal `back.path` in rough_spec (back_setback_m there).
-  back_path: {src: MAP, v: [[80.2, 25.1], [74.9, 31.9], [63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]], note: "back wall points of the map outline, up to the notch behind the tower"}
+  back_path: {src: MAP, v: [[63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]], note: "back wall points of the map outline, from the tip block to the notch behind the tower"}
   back_smooth: {v: true, src: OWNER, note: "the back mirrors the front: one smooth curve like the front"}
   shop_floors: {v: ["ground", "1", "2", "3"], src: PHOTO}
   shop_setback: {v: 2.5, src: PHOTO, note: "gallery depth: railing to shop glass, photo 3; must equal front_setback_m in rough_spec"}
@@ -55,6 +62,24 @@ podium:
     sign_height: {v: 0.5, src: PHOTO, note: "separate sign boards over the glass, all different widths (photo 3)"}
     display_depth: {v: 3.2, src: ASSUMED, note: "shop room depth: 0.9 was a display box; deepened 2026-12-21 for interior views"}
 
+# [owner photos 2026-12-21] "the tip": the right end as seen from the front (the left edge of the photos taken from
+# the roundabout side) is a white block with FLAT walls, not the curved galleries. Must equal `tip.path` in rough_spec.
+tip:
+  path: {src: MAP, v: [[67.6, 10.5], [75.0, 17.2], [80.2, 25.1], [74.9, 31.9], [63.9, 34.1]], note: "the map's straight pieces, kept straight"}
+  wall_setback: {v: 0.3, src: ASSUMED, note: "wall zone; = tip_setback_m of ground..3 in rough_spec"}
+  balcony_floors: {v: ["4"], src: PHOTO, note: "top floor: balcony with a glass railing on steel posts"}
+  balcony_setback: {v: 1.5, src: PHOTO, note: "= tip_setback_m of floor 4 in rough_spec"}
+  shop_floors: {v: ["ground"], src: PHOTO, note: "shop glass at street level"}
+  sign_band_floors: {v: ["ground", "1"], src: PHOTO, note: "full-width sign bands over the ground and first-floor shops (boards left blank)"}
+  mullion_spacing: {v: 1.5, src: PHOTO, note: "big windows in white frames"}
+  mullion_width: {v: 0.12, src: PHOTO}
+  mullion_depth: {v: 0.15, src: ASSUMED}
+  spandrel_height: {v: 0.9, src: PHOTO, note: "grey band at each floor line"}
+  sill_height: {v: 0.9, src: PHOTO, note: "transom across the windows"}
+  canopy_projection: {v: 0.9, src: PHOTO, note: "flat white roof canopy over the balcony"}
+  canopy_post_spacing: {v: 6.0, src: PHOTO, note: "thin white posts on the balcony edge"}
+  roof_sign: {width: {v: 9.0, src: PHOTO}, height: {v: 1.6, src: PHOTO, note: "the big roof sign's frame only: no lettering or logo is modelled"}}
+
 tower:
   floors: {v: ["5", "6", "7", "8", "9", "10"], src: PHOTO}
   glass_from_floor: {v: "4", src: PHOTO, note: "under the tower the 4th floor is tower glass, not the green podium band (photos 1 and 3)"}
@@ -71,7 +96,18 @@ tower:
     transom_depth: {v: 0.06, src: ASSUMED}
   cladding_faces: {v: [right], src: PHOTO, note: "right side white panels with a vertical glass slot (photo 2)"}
   back_mirrors_front: {v: true, src: OWNER, note: "owner 2026-12-21: curtain glass, stepped white bands and a corner column on the back, mirroring the front"}
-  cladding_slot_width: {v: 1.4, src: PHOTO}
+  cladding_slot_width: {v: 0, src: PHOTO, note: "photo 2 suggested a glass slot; the 2026-12-21 photos show punched windows instead (1.4 brings the slot back)"}
+  # [owner photos 2026-12-21] the right side: light grey panels with punched windows, a row per floor (5..9; the crown
+  # floor keeps its ribbon), and a round steel fire-escape cage outside its back end
+  punched_windows:
+    width: {v: 1.5, src: PHOTO}
+    height: {v: 1.3, src: PHOTO}
+    sill: {v: 0.95, src: PHOTO}
+    spacing: {v: 3.2, src: PHOTO, note: "about two windows per 6-7 m of wall"}
+  fire_stair:
+    diameter: {v: 2.4, src: PHOTO, note: "round steel cage with a spiral stair, dark steel"}
+    from_corner: {v: 1.8, src: ASSUMED, note: "distance of its landings from the back corner"}
+    above_roof: {v: 1.2, src: PHOTO}
   # White aluminium bands on the FRONT: at each floor line, starting at the corner column's edge, measured along the front.
   # Photo 1 (front glass = 18.3 m): top band full width; then 15.3, 12.4, 9.2, 5.9, 2.7 m going down = stepped.
   band_height: {v: 1.4, src: PHOTO, note: "about 40 % of the storey: covers the spandrel row"}
@@ -109,6 +145,25 @@ tower:
     insets_per_face: {v: 3, src: PHOTO, note: "white rectangles in the underside, photo 1"}
     inset_size: {v: [1.6, 0.9], src: PHOTO}
 
+# [owner photos 2026-12-21, inside] what the dashboard shows when one floor is chosen (blender/interior_kit.py).
+# The void itself (where, how wide, round ends) is set in rough_spec `corridor:`.
+interior:
+  railing_height: {v: 1.05, src: PHOTO, note: "glass railings on round steel posts with a steel handrail round the void"}
+  railing_post_spacing: {v: 1.4, src: PHOTO}
+  void_edge_height: {v: 0.55, src: PHOTO, note: "white band of each gallery floor round the void"}
+  round_ends: {v: true, src: PHOTO, note: "the galleries curve round the ends of the void"}
+  columns:
+    spacing: {v: 7.5, src: PHOTO, note: "white square columns at the gallery edge"}
+    size: {v: 0.5, src: PHOTO}
+    offset: {v: 0.45, src: ASSUMED, note: "from the void edge"}
+  skylight:
+    rise: {v: 2.2, src: PHOTO, note: "curved glass vault over the void"}
+    arch_spacing: {v: 2.5, src: PHOTO}
+  pendants: {v: 6, src: PHOTO, note: "pendant lamps hanging into the void"}
+  pendant_height: {v: 2.7, src: ASSUMED, note: "lamp height above the top gallery floor"}
+  floor_pattern: {v: marble_lines, src: PHOTO, note: "white marble with black diagonal lines (drawn texture, no photo)"}
+  floor_tile_m: {v: 2.0, src: PHOTO}
+
 materials:   # sRGB hex base colours; all physically based (metallic / roughness / alpha) and glTF-exportable
   curtain_glass: {v: "#2f8a8f", src: PHOTO, note: "blue-green, photos 1 and 3"}
   spandrel_glass: {v: "#1f5c63", src: PHOTO}
@@ -120,3 +175,10 @@ materials:   # sRGB hex base colours; all physically based (metallic / roughness
   soffit: {v: "#7f5038", src: PHOTO, note: "muted brown/copper overhang, photo 1 (#9a5a35 rendered too orange)"}
   shop_fascia: {v: "#2a2d31", src: PHOTO}
   render_wall: {v: "#d4d0c8", src: ASSUMED, note: "not used while the back mirrors the front"}
+  tip_frame: {v: "#eef0f1", src: PHOTO, note: "white window frames and roof canopy of the tip block"}
+  tip_spandrel: {v: "#b9bec2", src: PHOTO, note: "grey bands at the floor lines of the tip block"}
+  tip_glass: {v: "#5f8f8c", src: PHOTO, note: "grey-green windows of the tip block"}
+  cladding_grey: {v: "#c9cdd0", src: PHOTO, note: "light grey panels of the tower's right side"}
+  window_glass: {v: "#22333a", src: PHOTO, note: "dark punched windows"}
+  crown_glass: {v: "#4f9e86", src: PHOTO, note: "green ribbon glass of the tower's top floor"}
+  fire_stair: {v: "#2d2a28", src: PHOTO, note: "dark steel fire-escape cage"}

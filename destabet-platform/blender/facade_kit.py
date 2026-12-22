@@ -406,6 +406,14 @@ def main():
         "inset": material("MAT_SOFFIT_INSET_LIGHT", "#ffffff", 0.0, 0.4, emission=3.0),
         "wall": material("MAT_WALL_RENDER", M("render_wall", "#d4d0c8"), 0.0, 0.85),
         "roof": material("MAT_SHELL_ROOF", "#5b5e63", 0.0, 0.9),
+        # owner photos 2026-12-21: the tip block, the tower's right side, the fire stair, the green top floor
+        "tip_frame": material("MAT_TIP_FRAME_WHITE", M("tip_frame", "#eef0f1"), 0.3, 0.3),
+        "tip_band": material("MAT_TIP_SPANDREL", M("tip_spandrel", "#b9bec2"), 0.2, 0.5),
+        "tip_glass": material("MAT_TIP_GLASS", M("tip_glass", "#5f8f8c"), 0.45, 0.06, 0.85),
+        "clad": material("MAT_CLADDING_GREY", M("cladding_grey", "#c9cdd0"), 0.45, 0.35),
+        "win_glass": material("MAT_WINDOW_GLASS", M("window_glass", "#22333a"), 0.5, 0.08),
+        "crown_glass": material("MAT_CROWN_GLASS", M("crown_glass", "#4f9e86"), 0.5, 0.06, 0.85),
+        "stair": material("MAT_FIRE_STAIR_STEEL", M("fire_stair", "#2d2a28"), 0.7, 0.45),
     }
 
     # ======================================================== PODIUM ====================================================
@@ -634,6 +642,82 @@ def main():
         faces.append(Rb)
         shop_count += n_back
 
+    # ---- the tip (owner photos 2026-12-21): the block at the right end has FLAT walls and no gallery. Big windows
+    # in white frames with grey bands at the floor lines, shop glass and sign bands below, a balcony with a glass
+    # railing on the top floor and a flat white roof canopy on thin posts. Follows the map's straight pieces.
+    TP = S.sub("tip")
+    raw_tip = TP("path", None)
+    if raw_tip:
+        Rt = [tuple(map(float, q)) for q in raw_tip]
+        faces.append(Rt)
+        nRt = miter_normals(Rt)
+        wall, bal_set = float(TP("wall_setback", 0.3)), float(TP("balcony_setback", 1.5))
+        bal_floors = [str(x) for x in TP("balcony_floors", ["4"])]
+        tshop = [str(x) for x in TP("shop_floors", ["ground"])]
+        sign_fl = [str(x) for x in TP("sign_band_floors", ["ground"])]
+        msp, mwid, mdep = float(TP("mullion_spacing", 1.5)), float(TP("mullion_width", 0.12)), float(TP("mullion_depth", 0.15))
+        band_h, sill = float(TP("spandrel_height", 0.9)), float(TP("sill_height", 0.9))
+        c_proj, post_gap = float(TP("canopy_projection", 0.9)), float(TP("canopy_post_spacing", 6.0))
+        g, gw, gi, sg = Geo(), Geo(), Geo(), Geo()
+        tip_floors = [k for k, e in sorted(elev.items(), key=lambda kv: kv[1]) if e < roof_z - 0.01]
+        for k in tip_floors:
+            e = elev[k]
+            balcony, shop = k in bal_floors, k in tshop
+            G = offset(Rt, nRt, -(bal_set if balcony else wall) + 0.15)       # glass line (= outer face of the floor)
+            nG = miter_normals(G)
+            z_w0 = e + st + (0.0 if shop else 0.05)
+            z_w1 = (roof_z - 0.15) if balcony else (e + ftf - band_h * 0.6)
+            if k in sign_fl:                                                 # dark sign band over the shops
+                z_w1 = e + ftf - band_h * 0.6 - 1.0
+                g.solid(G, nG, -0.02, 0.12, z_w1, e + ftf - band_h * 0.6, mat["fascia"])
+            gi.strip_v(G, nG, -0.6, e + st, z_w1, mat["interior"])           # what is seen through the glass
+            gm = mat["frame"] if shop else mat["tip_frame"]
+            for i in range(len(G) - 1):
+                O, U, N, L = frame(G[i], G[i + 1])
+                if L < 0.3:
+                    continue
+                for c in divide(0.0, L, bay_max if shop else msp):          # mullions: dark on shops, white above
+                    w2 = (fw if shop else mwid) / 2
+                    g.box(O, U, N, max(0.0, c - w2), min(L, c + w2), -0.04, 0.06 if shop else mdep, z_w0, z_w1, gm)
+                gw.quad(O, U, N, 0.0, L, 0.0, z_w0, z_w1, mat["shop_glass"] if shop else mat["tip_glass"])
+                zt = e + (tr_z if shop else sill)
+                if zt + 0.06 < z_w1:
+                    g.box(O, U, N, 0.0, L, -0.03, 0.05 if shop else mdep * 0.8, zt, zt + 0.06, gm)
+                if k in sign_fl and L > 2.0:                                  # one blank board per wall
+                    sg.box(O, U, N, 0.18 * L, 0.82 * L, 0.12, 0.18, z_w1 + 0.12, z_w1 + 0.88, mat["sign"][(i + 1) % 3])
+            if k == "ground" or k == tip_floors[0]:
+                g.solid(Rt, nRt, -0.25, 0.04, e, e + st + 0.05, mat["tip_band"])      # plinth
+            else:
+                g.solid(Rt, nRt, -0.25, 0.06, e - band_h * 0.6, e + st + 0.05, mat["tip_band"])   # floor-line band
+            if balcony:   # balcony floor, glass railing on the edge, thin white posts carrying the canopy
+                g.strip_h(Rt, nRt, -bal_set + 0.15, -0.25, e + st + 0.05, mat["ceiling"])
+                RL = offset(Rt, nRt, -0.12)
+                for i in range(len(RL) - 1):
+                    O, U, N, L = frame(RL[i], RL[i + 1])
+                    gw.quad(O, U, N, 0.0, L, 0.0, e + st + 0.1, e + st + rh - 0.05, mat["rail_glass"])
+                    for c in divide(0.0, L, post_sp):
+                        g.box(O, U, N, max(0.0, c - 0.025), min(L, c + 0.025), -0.025, 0.025, e + st, e + st + rh, mat["steel"])
+                    for c in divide(0.0, L, post_gap)[1:-1]:
+                        g.box(O, U, N, c - 0.08, c + 0.08, -0.3, -0.14, e + st, roof_z - 0.15, mat["tip_frame"])
+                g.solid(RL, miter_normals(RL), -0.035, 0.035, e + st + rh - 0.04, e + st + rh + 0.02, mat["steel"])
+        # flat white roof canopy round the top, projecting past the walls
+        g.solid(Rt, nRt, -bal_set - 0.2, c_proj, roof_z - 0.15, roof_z + st + 0.15, mat["tip_frame"])
+        # the big roof sign stands on the tip (photos): its frame only, left blank on purpose
+        RS = TP.sub("roof_sign")
+        sw, sh_ = float(RS("width", 9.0)), float(RS("height", 1.6))
+        if sw > 0:
+            O, U, N, L = frame(Rt[0], Rt[1])
+            u0 = max(0.3, (L - sw) / 2)
+            u1 = min(L - 0.3, u0 + sw)
+            zb = roof_z + st + 0.6
+            sg.box(O, U, N, u0, u1, -1.45, -1.3, zb, zb + sh_, mat["fascia"])
+            for uu in (u0 + 0.6, u1 - 0.6):
+                g.box(O, U, N, uu - 0.06, uu + 0.06, -1.6, -1.45, roof_z + st, zb + sh_ - 0.1, mat["steel"])
+        g.build("SHELL_Tip_Frames", bld, C_PW, SH)
+        gw.build("SHELL_Tip_Glass", bld, C_TG, SH)
+        gi.build("SHELL_Tip_Interior", bld, C_PW, SH)
+        sg.build("SIGN_Tip_Boards", bld, C_SH, dict(TAG, kind="sign", clickable=False))
+
     # ---- the rest of the podium outline (ends, the notch behind the tower): no gallery, but the same language:
     # near-black slab edges at every floor line, shop glass between them, the green glazed band on the top floor
     # and the white roof edge (where the tower does not stand on it)
@@ -819,14 +903,20 @@ def main():
         arr.count = int(math.ceil((z_top + 1.0 - z_base) / ph_c))
         bevel(ob, 0.006)
 
-    # ---- white panel cladding on the right side and back, with a glass slot on the right side (photo 2)
-    g, gs = Geo(), Geo()
-    slot_w = float(T("cladding_slot_width", 1.4))
+    # ---- light grey panel cladding on the right side with punched windows, a row per floor (owner photos
+    # 2026-12-21, seen from the roundabout side); an optional full-height glass slot (cladding_slot_width > 0)
+    g, gs, gwn = Geo(), Geo(), Geo()
+    slot_w = float(T("cladding_slot_width", 0) or 0)
+    PWn = T.sub("punched_windows")
+    ww, wh = float(PWn("width", 1.5)), float(PWn("height", 1.3))
+    wsill, wsp = float(PWn("sill", 0.95)), float(PWn("spacing", 3.2))
+    win_floors = [k for k in tfloors if k != crown and k in elev]
+    n_windows = 0
     for ri, (r0, r1) in enumerate(clad_runs):
         path = loop.path(r0, r1)
         Lr = length(path)
         cuts = divide(0.0, Lr, 1.2)
-        slot = (Lr / 2 - slot_w / 2, Lr / 2 + slot_w / 2) if ri == 0 else None
+        slot = (Lr / 2 - slot_w / 2, Lr / 2 + slot_w / 2) if (ri == 0 and slot_w > 0) else None
         rows = [z_base + i * 0.95 for i in range(int((z_crown - z_base) / 0.95))]
         for i in range(len(cuts) - 1):
             O, U, N, L = chord(path, cuts[i], cuts[i + 1])
@@ -835,9 +925,64 @@ def main():
                 gs.quad(O, U, N, 0, L, -0.05, z_base, z_crown, mat["cw"])
                 continue
             for z in rows:
-                g.box(O, U, N, 0.006, L - 0.006, 0.0, 0.06, z + 0.006, z + 0.95 - 0.006, mat["white"])
+                g.box(O, U, N, 0.006, L - 0.006, 0.0, 0.06, z + 0.006, z + 0.95 - 0.006, mat["clad"])
+        if wsp <= 0 or Lr < ww + 1.0:
+            continue
+        nwin = max(1, int((Lr - 0.8) // wsp))
+        for j in range(nwin):
+            c = Lr * (j + 0.5) / nwin
+            if slot and slot[0] - ww < c < slot[1] + ww:
+                continue
+            p, t = point_at(path, c)
+            N = (t[1], -t[0])
+            for k in win_floors:
+                z0 = elev[k] + wsill
+                gwn.box(p, t, N, -ww / 2, ww / 2, 0.05, 0.11, z0, z0 + wh, mat["frame"])                   # frame
+                gwn.quad(p, t, N, -ww / 2 + 0.06, ww / 2 - 0.06, 0.112, z0 + 0.06, z0 + wh - 0.06, mat["win_glass"])
+                gwn.box(p, t, N, -ww / 2 - 0.06, ww / 2 + 0.06, 0.05, 0.17, z0 - 0.07, z0, mat["white"])   # sill
+                n_windows += 1
     g.build("SHELL_Tower_Cladding", bld, C_TA, SH)
-    gs.build("SHELL_Tower_CladdingSlot", bld, C_TG, SH)
+    if gs.tris:
+        gs.build("SHELL_Tower_CladdingSlot", bld, C_TG, SH)
+    else:
+        gs.bm.free()
+    gwn.build("SHELL_Tower_PunchedWindows", bld, C_TG, SH)
+
+    # ---- external fire escape (owner photos 2026-12-21): a round steel cage with a spiral stair, standing on the
+    # podium roof at the back end of the right side and running up past the tower roof
+    FS = T.sub("fire_stair")
+    if clad_runs and float(FS("diameter", 0) or 0) > 0:
+        r = float(FS("diameter", 2.4)) / 2
+        path = loop.path(*clad_runs[0])
+        p, t = point_at(path, max(0.0, length(path) - float(FS("from_corner", 1.8))))
+        Nw = (t[1], -t[0])
+        cx, cy = p[0] + Nw[0] * (r + 0.45), p[1] + Nw[1] * (r + 0.45)
+        z0s, z1s = z_base + st, z_top + float(FS("above_roof", 1.2))
+        g = Geo()
+        nseg = 16
+        ring = [(cx + r * math.cos(2 * math.pi * i / nseg), cy + r * math.sin(2 * math.pi * i / nseg)) for i in range(nseg)]
+        zz = z0s + 0.9
+        while zz < z1s:                                                       # hoops
+            for i in range(nseg):
+                O, U, N, L = frame(ring[i], ring[(i + 1) % nseg])
+                g.box(O, U, N, 0.0, L, -0.03, 0.03, zz, zz + 0.05, mat["stair"])
+            zz += 0.9
+        for i in range(nseg):                                                 # upright bars
+            th_ = 2 * math.pi * i / nseg
+            U = (-math.sin(th_), math.cos(th_))
+            g.box(ring[i], U, (U[1], -U[0]), -0.025, 0.025, -0.025, 0.025, z0s, z1s, mat["stair"])
+        g.box((cx, cy), (1.0, 0.0), (0.0, -1.0), -0.08, 0.08, -0.08, 0.08, z0s, z1s, mat["stair"])   # centre post
+        nst = int((z1s - z0s - 1.0) / 0.19)
+        for j in range(nst):                                                  # spiral steps
+            th_ = math.radians(22.5 * j)
+            U = (math.cos(th_), math.sin(th_))
+            zz = z0s + j * 0.19
+            g.box((cx, cy), U, (U[1], -U[0]), 0.1, r - 0.08, -0.22, 0.22, zz, zz + 0.05, mat["stair"])
+        for k in win_floors + [crown]:                                        # a landing to the door on each floor
+            if k in elev:
+                zz = elev[k] + st
+                g.box(p, Nw, (Nw[1], -Nw[0]), 0.0, r + 0.45, -0.55, 0.55, zz - 0.06, zz, mat["stair"])
+        g.build("SHELL_Tower_FireStair", bld, C_TA, SH)
 
     # ---- short white fins on the right edge of the front, one per floor (photo 1)
     EF = T.sub("edge_fins")
@@ -863,7 +1008,7 @@ def main():
     for c0, c1 in rings:   # round the tower, between the corner columns
         ring_path = loop.path(c0, c1)
         nr = miter_normals(ring_path)
-        gc.strip_v(ring_path, nr, -0.02, z_crown, z_top, mat["cw"])
+        gc.strip_v(ring_path, nr, -0.02, z_crown, z_top, mat["crown_glass"])   # green ribbon (2026-12-21 photos)
         for c in divide(0.0, length(ring_path), fin_sp):
             p, t = point_at(ring_path, c)
             g.box(p, t, (t[1], -t[0]), -0.04, 0.04, 0.0, fin_d, z_crown, z_top, mat["white"])

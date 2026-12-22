@@ -72,7 +72,9 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     const u = model.data?.url; if (!u) return;
     const su = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_site.glb');
     if (su === u) return;
-    fetch(su, { method: 'HEAD' }).then((r) => { if (r.ok) setSiteUrl(su); }).catch(() => {});
+    // ?v=: /models/ is cached for a year as immutable, and the site file keeps its name, so a new model version
+    // (the site is republished with it by scripts/build_3d.sh) must also give the site a new address
+    fetch(su, { method: 'HEAD' }).then((r) => { if (r.ok) setSiteUrl(`${su}?v=${model.data?.version ?? 0}`); }).catch(() => {});
   }, [model.data?.url]);
   const [snap, setSnap] = useState(0.5);                       // corners snap to this many metres (0 = off)
   const [drawHow, setDrawHow] = useState<DrawHow>('corners');  // click corners, or one corner + typed width × depth
@@ -90,6 +92,9 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     setPick(focusFloor ? { kind: 'floor', floorKey: focusFloor } : null);
   }, [focusFloor]);
   const chooseFloor = (k: string | null) => { setCutaway(k); setPick(k ? { kind: 'floor', floorKey: k } : null); onFloorChange?.(k); };
+  // 360°: the camera turns slowly round the building (or round the chosen floor); any drag stops it
+  const [spin, setSpin] = useState(false);
+  const calm = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorRank(b.floorKey) - floorRank(a.floorKey));
   function addPoint(p: FloorPoint) {
     if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
@@ -208,9 +213,9 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                 </Bounds>
               </Suspense>
               {siteUrl && showSite && (
-                <Suspense fallback={null}><SiteLayer url={siteUrl} /></Suspense>
+                <Suspense fallback={null}><SiteLayer url={siteUrl} bg={LOOKS.find((l) => l.id === look)?.bg} /></Suspense>
               )}
-              <OrbitControls makeDefault />
+              <OrbitControls makeDefault autoRotate={spin} autoRotateSpeed={1.6} onStart={() => setSpin(false)} />
             </Canvas></ModelBoundary>
           )}
           {/* quiet floor strip: every floor one click away, with the facade on (the building is cut at that floor) or off */}
@@ -222,6 +227,11 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                 <button key={f.id} className={cutaway === f.floorKey ? 'on' : ''} aria-pressed={cutaway === f.floorKey} title={f.name}
                   onClick={() => chooseFloor(cutaway === f.floorKey ? null : f.floorKey)}>{floorLabel(f.floorKey)}</button>
               ))}
+              {!calm && <>
+                <hr />
+                <button className={`spin ${spin ? 'on' : ''}`} aria-pressed={spin} title="Turn 360° round the building or the chosen floor (drag to stop)"
+                  onClick={() => setSpin((v) => !v)}>360°</button>
+              </>}
             </nav>
           )}
           {cutaway !== null && !drawing && (
