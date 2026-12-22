@@ -3,7 +3,7 @@
 # Tips for estimating from a photo: a storey is usually 3.2-4.0 m; a door ~2.1 m high; a car ~4.5 m long;
 # a shop front is often 4-8 m wide. Pacing the street side (1 step ~ 0.75 m) is better than guessing.
 building: medhanialem
-# building settings copied from projects/medhanialem/rough_spec.draft.yaml
+# building settings copied from projects/medhanialem/rough_spec.yaml
 draft_revision: 4
 footprint:
   outline:
