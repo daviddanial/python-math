@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { addPatch } from './gpu';
 import { FRONT, frontOf, shared } from './indoors';
 import { receiveAir } from './light';
+import { shopTypeOf, type ShopType } from './shops';
 
 /**
  * Units you can go into (Walk inside).
@@ -377,7 +378,7 @@ export class Rooms {
           }
           for (const r of wall) if (r.v0 < 0.01 && r.v1 > 0.12 && r.u1 - r.u0 > 0.15) solid.box(part, lo, r.u0, r.u1, 0.01, 0.1, -0.015, 0, SKIRT);
           if (!holes.length) solid.box(part, lo, 0, part.len, ceil - 0.17, ceil - 0.11, -0.012, 0, look.status, 0.2);   // a thin line in the colour of the unit's status
-          if (look.let && seg.kind === 'party' && part.len > 1.4) this.furnish(solid, part, lo, roll, look.office);
+          if (look.let && seg.kind === 'party' && part.len > 1.4) this.furnish(solid, part, lo, roll, look.office, shopTypeOf(look.seed));
         }
       }
     }
@@ -427,9 +428,15 @@ export class Rooms {
   }
 
   /** Along a wall with a neighbour behind it, 0.55 m deep at the most (the walk map keeps people off that strip). */
-  private furnish(solid: Pieces, e: Edge, lo: number, roll: () => number, office: boolean) {
+  private furnish(solid: Pieces, e: Edge, lo: number, roll: () => number, office: boolean, shop: ShopType | null = null) {
     const a = 0.5, b = e.len - 0.5, box = (u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, c: THREE.Color) => solid.box(e, lo, u0, u1, v0, v1, -w1, -w0, c);
-    const any = () => GOODS[Math.floor(roll() * GOODS.length)], kind = office ? 3 + Math.floor(roll() * 2) : Math.floor(roll() * 3);
+    const any = () => GOODS[Math.floor(roll() * GOODS.length)];
+    const auto = office ? 3 + Math.floor(roll() * 2) : Math.floor(roll() * 3);
+    // job 8 (demo): the shop type from the preview sheet picks the contents along the wall
+    const kind = !shop ? auto
+      : shop === 'hair' || shop === 'barber' ? 5
+      : shop === 'menswear' || shop === 'womenswear' ? 1
+      : shop === 'nails' || shop === 'beauty' ? 2 : auto;
     if (b - a < 0.6) return;
     if (kind === 0) {   // shelves with boxes
       const n = Math.max(1, Math.round((b - a) / 1.1)), w = (b - a) / n;
@@ -455,6 +462,15 @@ export class Rooms {
         for (const x of [u + 0.03, u + 1.33]) box(x, x + 0.04, 0, 0.71, 0.05, 0.5, STEEL);
         box(u + 0.42, u + 0.98, 0.86, 1.2, 0.13, 0.155, DARK); box(u + 0.66, u + 0.74, 0.74, 0.88, 0.12, 0.14, DARK); box(u + 0.48, u + 0.92, 0.74, 0.756, 0.3, 0.42, DARK);
         box(u + 0.46, u + 0.94, 0.42, 0.48, 0.12, 0.54, GOODS[2]);   // the chair, pushed under
+      }
+    } else if (kind === 5) {   // hair / barber: mirror stations — tall mirror, shelf, pedestal chair
+      const MIRROR = rgb(0.72, 0.82, 0.9);
+      for (let u = a + 0.15; u < b - 1.0; u += 1.45) {
+        box(u, u + 0.85, 0.95, 2.25, 0.0, 0.03, DARK); box(u + 0.03, u + 0.82, 0.99, 2.21, 0.015, 0.03, MIRROR);
+        box(u + 0.05, u + 0.8, 0.78, 0.82, 0.0, 0.24, WHITE);
+        box(u + 0.28, u + 0.62, 0.4, 0.44, 0.42, 0.86, DARK); box(u + 0.44, u + 0.46, 0.44, 0.9, 0.62, 0.66, STEEL);
+        box(u + 0.24, u + 0.66, 0.9, 0.96, 0.55, 0.9, DARK);
+        if (shop === 'barber') box(u + 0.06, u + 0.26, 0.82, 1.05, 0.02, 0.28, WHITE);   // basin
       }
     } else {   // a low cabinet and boards on the wall
       const n = Math.max(1, Math.round((b - a) / 0.9)), w = (b - a) / n;
