@@ -2,44 +2,70 @@ import * as THREE from 'three';
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { addPatch } from './gpu';
+import { loadSkyEnv } from './textures';
 
 /**
- * The sky by day and by night, and what the glass reflects. No picture is downloaded for any of it: the browser makes them.
- * Night time (owner's night photo of the front, 3d-build/facade_south_front_night.jpg): a dark sky with stars, every shop
- * front lit warm, the blank sign boards glowing, the lamps and downlights bright, offices lit here and there in the tower
- * and the neighbours, and a soft glow round the lights (three/bloom.ts).
+ * The sky by day and by night, and what the glass reflects. Uses Nano Banana equirectangular sky & Addis Ababa skyline
+ * panoramas (/textures/sky_day_addis.webp, /textures/sky_night_addis.webp) with the procedural dome+skyline as an instant
+ * zero-latency fallback so the first frame never waits.
+ * Night time (owner's night photo of the front): a dark sky with stars, every shop front lit warm, the blank sign boards
+ * glowing, the lamps and downlights bright, offices lit here and there in the tower and the neighbours, and a soft glow
+ * round the lights (three/bloom.ts).
  */
 
 /** Sky colours from the zenith down to the ground (the dome and the glass reflections use the same ones). */
 export const SKY = {
   day: { top: '#4f86c9', mid: '#9dc1ea', horizon: '#e9eef4', ground: '#8f9190' },
+  golden: { top: '#2b4a7a', mid: '#c48d6e', horizon: '#f3b982', ground: '#5e4b40' },
   night: { top: '#02060f', mid: '#0a1430', horizon: '#232640', ground: '#07080b' },
 } as const;
 /** The 3D view's background (and fog) at night: the sky just above the horizon, so distant neighbours fade into it. */
 export const NIGHT_BG = '#121a30';
 
-function skyColor(night: boolean, y: number) {   // y: -1 (straight down) … 1 (straight up)
-  const s = night ? SKY.night : SKY.day;
-  const top = new THREE.Color(s.top), mid = new THREE.Color(s.mid), hor = new THREE.Color(s.horizon), gr = new THREE.Color(s.ground);
-  if (y < 0) return hor.lerp(gr, Math.min(1, -y * 6));
-  return y < 0.25 ? hor.lerp(mid, y / 0.25) : mid.lerp(top, Math.min(1, (y - 0.25) / 0.75));
+function skyPalette(nightFactor: number) {
+  const c = (hex: string) => new THREE.Color(hex);
+  const t = THREE.MathUtils.clamp(nightFactor, 0, 1);
+  if (t <= 0.5) {
+    const k = t * 2;
+    return {
+      top: c(SKY.day.top).lerp(c(SKY.golden.top), k),
+      mid: c(SKY.day.mid).lerp(c(SKY.golden.mid), k),
+      horizon: c(SKY.day.horizon).lerp(c(SKY.golden.horizon), k),
+      ground: c(SKY.day.ground).lerp(c(SKY.golden.ground), k),
+    };
+  }
+  const k = (t - 0.5) * 2;
+  return {
+    top: c(SKY.golden.top).lerp(c(SKY.night.top), k),
+    mid: c(SKY.golden.mid).lerp(c(SKY.night.mid), k),
+    horizon: c(SKY.golden.horizon).lerp(c(SKY.night.horizon), k),
+    ground: c(SKY.golden.ground).lerp(c(SKY.night.ground), k),
+  };
 }
 
-function skyDomeGeometry(night: boolean, pale = 0) {
+function skyColor(nightFactor: number, y: number) {   // y: -1 (straight down) … 1 (straight up)
+  const { top, mid, horizon: hor, ground: gr } = skyPalette(nightFactor);
+  if (y < 0) return hor.clone().lerp(gr, Math.min(1, -y * 6));
+  return y < 0.25 ? hor.clone().lerp(mid, y / 0.25) : mid.clone().lerp(top, Math.min(1, (y - 0.25) / 0.75));
+}
+
+function skyDomeGeometry(night: boolean, pale = 0, nightFactor?: number) {
+  const nf = nightFactor ?? (night ? 1 : 0);
   const geo = new THREE.SphereGeometry(1, 48, 24);
   const pos = geo.getAttribute('position'), col: number[] = [], white = new THREE.Color('#e4e9ee');
-  for (let i = 0; i < pos.count; i++) { const c = skyColor(night, pos.getY(i)).lerp(white, pale); col.push(c.r, c.g, c.b); }
+  for (let i = 0; i < pos.count; i++) { const c = skyColor(nf, pos.getY(i)).lerp(white, pale); col.push(c.r, c.g, c.b); }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return geo;
 }
 
 /**
- * What glass, metal and polished stone reflect, made once per renderer. By day: the sky, the sun and a skyline of pale
- * buildings, so the curtain wall shows a city and not just a smooth blend. By night: the night sky with a moon and warm
- * street light along the horizon. Only facade materials get it, so unit colours stay exactly as set.
+ * What glass, metal and polished stone reflect, made once per renderer. Immediately returns a procedural PMREM map
+ * and asynchronously swaps to the photorealistic Nano Banana Addis Ababa equirectangular panorama once loaded.
  */
 const envs = { day: new WeakMap<THREE.WebGLRenderer, THREE.Texture>(), night: new WeakMap<THREE.WebGLRenderer, THREE.Texture>() };
-export function reflections(gl: THREE.WebGLRenderer, night: boolean) {
+export function reflections(gl: THREE.WebGLRenderer, night: boolean, onUpgraded?: (env: THREE.Texture) => void) {
+  const realEnv = loadSkyEnv(gl, night, (env) => onUpgraded?.(env));
+  if (realEnv) return realEnv;
   const kept = envs[night ? 'night' : 'day'], known = kept.get(gl);
   if (known) return known;
   const sky = new THREE.Scene(), geos: THREE.BufferGeometry[] = [skyDomeGeometry(night, night ? 0 : 0.4)];   // paler than the sky itself, or black stone turns navy
@@ -73,30 +99,37 @@ export function reflections(gl: THREE.WebGLRenderer, night: boolean) {
   return t;
 }
 
-/** A sky round the camera (walking, and at night): gradient dome, stars at night. Never clickable, never in the fog. */
-export function SkyDome({ night }: { night: boolean }) {
+/** A sky round the camera (walking, golden hour, and night): smooth gradient dome, stars appearing after dusk. Never clickable. */
+export function SkyDome({ night, nightFactor }: { night: boolean; nightFactor?: number }) {
+  const nf = nightFactor ?? (night ? 1 : 0);
+  const bucket = Math.round(nf * 20) / 20;   // quantize to 20 smooth steps so dragging the sun slider stays effortless
   const camera = useThree((s) => s.camera);
   const sky = useMemo(() => {
     const g = new THREE.Group();
-    const dome = new THREE.Mesh(skyDomeGeometry(night), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, dithering: true }));
+    const dome = new THREE.Mesh(skyDomeGeometry(night, 0, bucket), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, dithering: true }));
     dome.renderOrder = -1000;
     g.add(dome);
-    if (night) {
+    if (bucket > 0.55) {
       const n = 900, p = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {   // stars on the upper sky, fewer near the horizon (city light)
-        const a = Math.random() * Math.PI * 2, y = 0.12 + 0.88 * Math.sqrt(Math.random()), r = Math.sqrt(1 - y * y);
-        p.set([Math.cos(a) * r * 0.98, y * 0.98, Math.sin(a) * r * 0.98], i * 3);
+        const a = Math.sin(i * 12.9898) * 43758.5453;
+        const b = Math.sin(i * 78.233) * 43758.5453;
+        const ra = (a - Math.floor(a)) * Math.PI * 2;
+        const rb = b - Math.floor(b);
+        const y = 0.12 + 0.88 * Math.sqrt(rb), r = Math.sqrt(1 - y * y);
+        p.set([Math.cos(ra) * r * 0.98, y * 0.98, Math.sin(ra) * r * 0.98], i * 3);
       }
       const sg = new THREE.BufferGeometry();
       sg.setAttribute('position', new THREE.BufferAttribute(p, 3));
-      const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#cfd9ff', size: 1.6, sizeAttenuation: false, fog: false, depthWrite: false, transparent: true, opacity: 0.85 }));
+      const starOpacity = THREE.MathUtils.clamp((bucket - 0.55) / 0.35, 0, 1) * 0.85;
+      const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#cfd9ff', size: 1.6, sizeAttenuation: false, fog: false, depthWrite: false, transparent: true, opacity: starOpacity }));
       stars.renderOrder = -999;
       g.add(stars);
     }
     g.traverse((o) => { o.frustumCulled = false; o.raycast = () => {}; o.userData.walkIgnore = true; });
     g.userData.walkIgnore = true;
     return g;
-  }, [night]);
+  }, [night, bucket]);
   useFrame(() => {
     const cam = camera as THREE.PerspectiveCamera;
     sky.position.copy(cam.position);
@@ -110,7 +143,8 @@ export function SkyDome({ night }: { night: boolean }) {
   return <primitive object={sky} />;
 }
 
-/** Curtain-wall panes are never set perfectly even: each one leans a hair differently, so the city breaks up in them pane by pane. */
+/** Curtain-wall panes are never set perfectly even: each leans a hair differently, and ~12% tilt out like the real
+ *  operable awning windows on Bole Medhanialem Mall so the sky reflection breaks up realistically pane by pane. */
 export function patchPanes(m: THREE.Material) {
   addPatch(m, 'panes', (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPaneP; varying vec3 vPaneN;')
@@ -118,9 +152,11 @@ export function patchPanes(m: THREE.Material) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPaneP; varying vec3 vPaneN;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (abs(vPaneN.y) < 0.5) {
-          vec2 along = normalize(vec2(-vPaneN.z, vPaneN.x)), id = floor(vec2(dot(vPaneP.xz, along) / 1.5, vPaneP.y / 1.9));
+          vec2 along = normalize(vec2(-vPaneN.z, vPaneN.x)), id = floor(vec2(dot(vPaneP.xz, along) / 1.2, vPaneP.y / 1.9));
           vec2 lean = fract(sin(vec2(dot(id, vec2(12.9898, 78.233)), dot(id, vec2(39.346, 11.135)))) * 43758.5453) - 0.5;
-          normal = normalize(normal + (viewMatrix * vec4(along.x * lean.x * 0.07, lean.y * 0.05, along.y * lean.x * 0.07, 0.0)).xyz);
+          float openHash = fract(sin(dot(id, vec2(91.345, 47.721))) * 43758.5453);
+          float awning = step(0.88, openHash) * step(15.2, vPaneP.y) * 0.24;
+          normal = normalize(normal + (viewMatrix * vec4(along.x * lean.x * 0.08, lean.y * 0.06 + awning, along.y * lean.x * 0.08, 0.0)).xyz);
         }`);
   });
 }
@@ -145,7 +181,8 @@ export function patchLitWindows(m: THREE.MeshStandardMaterial, kind: 'tower' | '
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLitPos;\nvarying vec3 vLitN;\nuniform float uNight;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        if (uNight > 0.5 && abs(vLitN.y) < 0.5) {
+        if (uNight > 0.2 && abs(vLitN.y) < 0.5) {
+          float nightFade = smoothstep(0.2, 0.85, uNight);
           vec2 t = normalize(vec2(-vLitN.z, vLitN.x));
           float u = dot(vLitPos.xz, t) / ${bay};
           float v = vLitPos.y / ${storey};
@@ -154,7 +191,7 @@ export function patchLitWindows(m: THREE.MeshStandardMaterial, kind: 'tower' | '
           float lit = step(${share}, h);
           ${kind === 'site' ? 'vec2 f = fract(vec2(u, v)); lit *= step(0.22, f.x) * step(f.x, 0.78) * step(0.3, f.y) * step(f.y, 0.78);' : ''}
           vec3 warm = mix(vec3(1.0, 0.78, 0.52), vec3(0.82, 0.9, 1.0), step(0.88, h));
-          totalEmissiveRadiance += warm * lit * ${power} * (0.45 + 0.9 * fract(h * 13.0));
+          totalEmissiveRadiance += warm * lit * ${power} * nightFade * (0.45 + 0.9 * fract(h * 13.0));
         }`);
   });
 }
@@ -166,7 +203,7 @@ export function patchLitWindows(m: THREE.MeshStandardMaterial, kind: 'tower' | '
 const NIGHT_LIGHT: { re: RegExp; color?: string; intensity?: number; times?: number; own?: number; opacity?: number }[] = [
   { re: /^MAT_(CW|TIP|CROWN)_GLASS/, opacity: 0.5 },                    // tower glass: less reflection, the lit offices show
   { re: /^MAT_SHOP_GLASS/, opacity: 0.65 },
-  { re: /^MAT_SHOP_INTERIOR/, color: '#ffd09a', intensity: 1.6 },        // every shop lit warm behind its glass
+  { re: /^MAT_SHOP_INTERIOR/, color: '#ffddb0', intensity: 0.95 },       // every shop lit warm behind its glass (preserves interior atlas detail)
   { re: /^MAT_SIGN_BLANK_LIGHT/, own: 1.25 },                             // blank sign boards: lit boxes in their own colour
   { re: /^MAT_SIGN_BLANK/, own: 3.2 },
   { re: /^MAT_PENDANT_DOME/, times: 1.5 },                                // the alley's dome lamps

@@ -86,6 +86,67 @@ const MODES: Record<LightMode, { from: [number, number, number]; sun: string; po
   flat: { from: [-0.5, 0.92, 0.72], sun: '#ffffff', power: 1.5, shadow: 0, sky: '#ffffff', ground: '#c5cbd6', hemi: 1.5, ambient: ['#ffffff', 0.4], lamp: ['#ffffff', 0], floor: 1 },
 };
 
+export interface SunState {
+  from: [number, number, number];
+  sun: string;
+  power: number;
+  shadow: number;
+  sky: string;
+  ground: string;
+  hemi: number;
+  ambientColor: string;
+  ambientPower: number;
+  lampColor: string;
+  lampPower: number;
+  floor: number;
+  nightFactor: number;
+  bg: string;
+}
+
+/** Computes realistic Addis Ababa solar arc + lighting colors for any hour between 6.0 (dawn) and 22.0 (night). */
+export function sunStateForHour(hour: number): SunState {
+  const h = THREE.MathUtils.clamp(hour, 6, 22);
+  const c = (hex: string) => new THREE.Color(hex);
+  const lerpHex = (a: string, b: string, t: number) => '#' + c(a).lerp(c(b), THREE.MathUtils.clamp(t, 0, 1)).getHexString();
+  const mix = THREE.MathUtils.lerp;
+  if (h >= 19.2 || h <= 6.0) {
+    return {
+      from: [-0.5, 0.85, -0.35], sun: '#b8c8ff', power: 0.42, shadow: 0.85,
+      sky: '#8b9fd4', ground: '#1d2029', hemi: 0.62, ambientColor: '#c9d4ff', ambientPower: 0.2,
+      lampColor: '#ffdcb0', lampPower: 1.15, floor: 0.45, nightFactor: 1, bg: '#121a30',
+    };
+  }
+  const dayT = (h - 6) / 12.8;   // 0 sunrise .. 0.5 noon .. 1 sunset
+  const az = mix(-1.15, 1.15, dayT);
+  const elev = Math.max(0.14, Math.sin(Math.PI * THREE.MathUtils.clamp(dayT, 0, 1)) * 1.12);
+  const from: [number, number, number] = [Math.sin(az) * Math.cos(elev * 0.65), elev, Math.cos(az) * 0.72 + 0.2];
+  // Golden hour transition around morning (6..8.2) and evening (16.5..19.2)
+  const dawnK = h < 8.2 ? 1 - (h - 6) / 2.2 : 0;
+  const duskK = h > 16.5 ? (h - 16.5) / 2.7 : 0;
+  const gold = THREE.MathUtils.clamp(Math.max(dawnK, duskK), 0, 1);
+  const nf = h > 17.5 ? THREE.MathUtils.clamp((h - 17.5) / 1.7, 0, 1) : (h < 7.0 ? THREE.MathUtils.clamp((7.0 - h) / 1.0, 0, 1) : 0);
+  const sun = lerpHex(lerpHex('#fff3e0', '#ffab66', gold), '#b8c8ff', nf * 0.85);
+  const sky = lerpHex(lerpHex('#eef5ff', '#f3c19b', gold * 0.7), '#7b92c7', nf);
+  const ground = lerpHex(lerpHex('#b5ab9c', '#7a6354', gold * 0.65), '#1d2029', nf);
+  const bg = lerpHex(lerpHex('#e9eef5', '#efd2b7', gold * 0.55), '#121a30', nf);
+  return {
+    from,
+    sun,
+    power: mix(mix(2.55, 2.05, gold), 0.42, nf),
+    shadow: mix(1.0, 0.85, nf),
+    sky,
+    ground,
+    hemi: mix(mix(1.58, 1.15, gold), 0.62, nf),
+    ambientColor: lerpHex('#ffffff', '#c9d4ff', nf),
+    ambientPower: mix(0.12, 0.2, nf),
+    lampColor: lerpHex('#fff8ee', '#ffdcb0', Math.max(gold * 0.5, nf)),
+    lampPower: mix(2.05, 1.15, nf),
+    floor: mix(0.32, 0.45, nf),
+    nightFactor: nf,
+    bg,
+  };
+}
+
 /** The spots of air: enough for every material to be lit alike, few enough to be worked out in a blink. */
 const AIR_SHADER = `
   uniform highp sampler2DShadow uDepth; uniform mat4 uLight; uniform vec3 uMin, uDir; uniform vec4 uGrid; uniform float uStep, uPower, uBias;
@@ -116,6 +177,7 @@ export interface Shaped { facade: Drawn[]; inside: Drawn[]; box: THREE.Box3; fac
 export class LightRig {
   readonly sun = new THREE.DirectionalLight();
   private mode: LightMode = 'day';
+  private customFrom: [number, number, number] | null = null;
   private box = new THREE.Box3();
   private at = new THREE.Vector3();
   private straight: THREE.Matrix4 | null = null;         // the shadow map's place before a phone's wobble
@@ -147,8 +209,21 @@ export class LightRig {
     this.rays.forEach((r) => { r.w /= all; });
   }
 
-  setMode(mode: LightMode) {
+  setMode(mode: LightMode, sunState?: SunState | null) {
     this.mode = mode;
+    if (sunState && mode !== 'flat') {
+      this.customFrom = sunState.from;
+      this.sun.color.set(sunState.sun);
+      this.sun.intensity = sunState.power;
+      this.sun.shadow.intensity = sunState.shadow;
+      AIR.lamp.value.set(sunState.lampColor).multiplyScalar(sunState.lampPower);
+      AIR.floor.value = sunState.floor;
+      AIR.reach.value = sunState.nightFactor > 0.45 ? 0.5 : 0.2;
+      AIR.on.value = this.grid && AIR.map.value === this.grid.texture ? 1 : 0;
+      this.aim();
+      return;
+    }
+    this.customFrom = null;
     const m = MODES[mode];
     this.sun.color.set(m.sun); this.sun.intensity = m.power; this.sun.shadow.intensity = m.shadow;
     AIR.lamp.value.set(m.lamp[0]).multiplyScalar(m.lamp[1]);
@@ -166,7 +241,8 @@ export class LightRig {
   private aim(dx = 0, dy = 0) {
     if (this.box.isEmpty()) return;
     const c = this.box.getCenter(new THREE.Vector3()), r = this.box.getBoundingSphere(new THREE.Sphere()).radius;
-    const dir = new THREE.Vector3(...MODES[this.mode].from).normalize(), side = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = new THREE.Vector3().crossVectors(dir, side);
+    const baseFrom = this.customFrom ?? MODES[this.mode].from;
+    const dir = new THREE.Vector3(...baseFrom).normalize(), side = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = new THREE.Vector3().crossVectors(dir, side);
     dir.addScaledVector(side, dx).addScaledVector(up, dy).normalize();
     this.at.copy(c).addScaledVector(dir, r + 30 + this.around);
     this.sun.position.copy(this.at); this.sun.target.position.copy(c);
@@ -308,21 +384,22 @@ const rigs = new WeakMap<THREE.Scene, LightRig>();
 export const rigOf = (scene: THREE.Scene) => rigs.get(scene) ?? null;
 
 /** The lights of a 3D view: put it before the building. */
-export function Lights({ mode = 'day' }: { mode?: LightMode }) {
+export function Lights({ mode = 'day', sunHour }: { mode?: LightMode; sunHour?: number }) {
   const gl = useThree((s) => s.gl), scene = useThree((s) => s.scene), invalidate = useThree((s) => s.invalidate);
   const rig = useMemo(() => new LightRig(gl, () => invalidate()), [gl, invalidate]);
+  const sunState = useMemo(() => (sunHour !== undefined && mode !== 'flat' ? sunStateForHour(sunHour) : null), [sunHour, mode]);
   useLayoutEffect(() => {
     rigs.set(scene, rig);
     scene.fog ??= new THREE.Fog('#ffffff', 1e5, 2e5);   // far away until the surroundings use it (SiteFog)
     return () => { rigs.delete(scene); };
   }, [scene, rig]);
-  useLayoutEffect(() => { rig.setMode(mode); invalidate(); }, [rig, mode, invalidate]);
+  useLayoutEffect(() => { rig.setMode(mode, sunState); invalidate(); }, [rig, mode, sunState, invalidate]);
   useEffect(() => () => rig.dispose(), [rig]);
   const m = MODES[mode];
   return (
     <>
-      <hemisphereLight args={[m.sky, m.ground, m.hemi]} />
-      <ambientLight color={m.ambient[0]} intensity={m.ambient[1]} />
+      <hemisphereLight args={[sunState ? sunState.sky : m.sky, sunState ? sunState.ground : m.ground, sunState ? sunState.hemi : m.hemi]} />
+      <ambientLight color={sunState ? sunState.ambientColor : m.ambient[0]} intensity={sunState ? sunState.ambientPower : m.ambient[1]} />
       <primitive object={rig.sun} />
       <primitive object={rig.sun.target} />
     </>

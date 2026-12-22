@@ -200,22 +200,22 @@ interior:
   floor_tile_m: {v: 2.0, src: PHOTO}
 
 materials:   # sRGB hex base colours; all physically based (metallic / roughness / alpha) and glTF-exportable
-  curtain_glass: {v: "#2f8a8f", src: PHOTO, note: "blue-green, photos 1 and 3"}
-  spandrel_glass: {v: "#1f5c63", src: PHOTO}
-  glazed_floor_glass: {v: "#3a9a7a", src: PHOTO, note: "greener glass of the podium top floor, photos 1 and 2"}
-  aluminium_frame: {v: "#2b2f33", src: PHOTO}
-  aluminium_white: {v: "#e8eaeb", src: PHOTO}
-  slab_edge: {v: "#121314", src: PHOTO, note: "near-black gallery edges, photos 2 and 3"}
-  gallery_ceiling: {v: "#e6e4df", src: PHOTO}
-  soffit: {v: "#7f5038", src: PHOTO, note: "muted brown/copper overhang, photo 1 (#9a5a35 rendered too orange)"}
-  shop_fascia: {v: "#2a2d31", src: PHOTO}
-  render_wall: {v: "#d4d0c8", src: ASSUMED, note: "not used while the back mirrors the front"}
-  tip_frame: {v: "#eef0f1", src: PHOTO, note: "white window frames and roof canopy of the tip block"}
-  tip_spandrel: {v: "#b9bec2", src: PHOTO, note: "grey bands at the floor lines of the tip block"}
-  tip_glass: {v: "#5f8f8c", src: PHOTO, note: "grey-green windows of the tip block"}
-  cladding_grey: {v: "#c9cdd0", src: PHOTO, note: "light grey panels of the tower's right side"}
-  window_glass: {v: "#22333a", src: PHOTO, note: "dark punched windows"}
-  crown_glass: {v: "#4f9e86", src: PHOTO, note: "green ribbon glass of the tower's top floor"}
+  curtain_glass: {v: "#1d646b", src: PHOTO, note: "deeper blue-green reflective glass, calibrated from 2026-12-22 photos"}
+  spandrel_glass: {v: "#133f46", src: PHOTO, note: "deep teal spandrel panels behind mullions"}
+  glazed_floor_glass: {v: "#2a7f68", src: PHOTO, note: "richer translucent emerald-teal glass of the podium top floor"}
+  aluminium_frame: {v: "#25292d", src: PHOTO}
+  aluminium_white: {v: "#dce0e3", src: PHOTO, note: "soft off-white so bright sunlight does not clip highlights"}
+  slab_edge: {v: "#1c1e21", src: PHOTO, note: "weathered dark charcoal gallery slab bands"}
+  gallery_ceiling: {v: "#dcd9d2", src: PHOTO}
+  soffit: {v: "#7a4d36", src: PHOTO, note: "muted brown/copper overhang"}
+  shop_fascia: {v: "#24272b", src: PHOTO}
+  render_wall: {v: "#cbc6be", src: ASSUMED, note: "not used while the back mirrors the front"}
+  tip_frame: {v: "#e2e5e7", src: PHOTO, note: "soft off-white window frames and roof canopy of the tip block"}
+  tip_spandrel: {v: "#9fa5aa", src: PHOTO, note: "medium slate-grey bands at the floor lines of the tip block"}
+  tip_glass: {v: "#3d6e6e", src: PHOTO, note: "deeper grey-green windows of the tip block"}
+  cladding_grey: {v: "#8f969c", src: PHOTO, note: "slate-grey ACP cladding panels of the tower side (matches photos & texture)"}
+  window_glass: {v: "#18272e", src: PHOTO, note: "dark punched windows"}
+  crown_glass: {v: "#367d6a", src: PHOTO, note: "richer green ribbon glass of the tower's top floor"}
   fire_stair: {v: "#2d2a28", src: PHOTO, note: "dark steel fire-escape cage"}
   granite_black: {v: "#16171a", src: PHOTO, note: "polished black granite steps at the main door"}
   granite_grey: {v: "#8e8a84", src: PHOTO, note: "grey speckled granite piers each side of the door"}

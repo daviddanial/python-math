@@ -67,8 +67,9 @@ export function Picture({ night = false, walking = false }: { night?: boolean; w
   const refiner = useMemo(() => (canAddUp(gl) ? new Refiner(gl) : null), [gl]);
   const passes = isTouch() ? 8 : 16;
 
-  useLayoutEffect(() => {   // by day the colours come out as they are in the legend; the night keeps its film-like contrast
-    gl.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
+  useLayoutEffect(() => {   // consistent filmic tone mapping so bright aluminium/white panels keep real texture detail without clipping
+    gl.toneMapping = THREE.ACESFilmicToneMapping;
+    gl.toneMappingExposure = night ? 1.0 : 0.92;
     invalidate();
   }, [gl, night, invalidate]);
   useEffect(() => {   // the glow round the lights is a download of its own, for the night only
