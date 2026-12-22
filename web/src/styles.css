@@ -687,6 +687,16 @@ html[data-theme="copper_night"] .toast button.link { color: #44514f; }
 .spot-bar { position: absolute; left: 10px; top: 10px; z-index: 2; max-width: calc(100% - 72px); padding: 7px 8px 7px 12px; border-radius: 12px;
   background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 2px 12px rgba(0,0,0,.14); }
 .v-sel .in-person { margin: 8px 0 2px; }
+/* the shop in front while walking: what it is shown as (ShownAs); and who made the ready-made models (ModelCredits) */
+.shown-as { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; }
+.shown-as label { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--ink); font-weight: 600; }
+.shown-as select { height: 30px; padding: 0 26px 0 8px; font-size: 13px; width: auto; max-width: min(270px, 100%); }
+.shown-as button { height: 30px; padding: 0 11px; font-size: 13px; }
+.credits { position: absolute; left: 10px; bottom: 8px; z-index: 2; max-width: min(420px, calc(100% - 80px)); padding: 3px 8px; border-radius: 8px; font-size: 11px; color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 75%, transparent); }
+.credits summary { cursor: pointer; }
+.credits p { margin: 4px 0; }
+.credits ul { margin: 0 0 4px; padding-left: 16px; }
 @media (max-width: 760px) { .spot-bar { padding: 7px 8px; } .spot-bar .in-person > span { flex-basis: 100%; } .in-person button { height: 34px; } .walk-panel .in-person button { height: 28px; padding: 0 9px; font-size: 12px; } }
 .floor-hint { position: absolute; left: 10px; top: 10px; z-index: 2; font-size: 12px; color: var(--muted); padding: 4px 8px; border-radius: 8px;
   background: color-mix(in srgb, var(--surface) 75%, transparent); pointer-events: none; }

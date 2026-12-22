@@ -10,8 +10,10 @@ import { SkyDome } from '../three/Night';
 import { Picture } from '../three/Picture';
 import { ModelProgress, Stage } from '../three/Stage';
 import { RefitOnExit } from '../three/Walk';
+import { floorLabel, floorOrder } from '../three/floors';
 import type { Side } from '../three/rooms';
-import { InPerson, WalkPanel, floorLabel, floorRank, useWalk } from '../three/WalkPanel';
+import { isShopKind, type ShopKind } from '../three/shopKinds';
+import { InPerson, ModelCredits, ShownAs, WalkPanel, useWalk } from '../three/WalkPanel';
 import { MapEditor, rectFrom, type DrawHow, type MapData, type Marks, type Tool, type UnitRow } from './MapEditor';
 import { Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
 import { BillPayment, CollectRent } from './Payments';
@@ -28,7 +30,7 @@ interface Summary {
 }
 
 const FACADE_KEY = 'destabet.hideFacade';
-const NO_UNITS: Record<string, { status: DisplayStatus }> = {};
+const NO_UNITS: Record<string, { status: DisplayStatus; shopType?: string | null }> = {};
 
 export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange }: {
   focusFloor?: string | null; // Dashboard floor list: show the building up to this floor (null = all)
@@ -41,7 +43,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     if (e instanceof ApiError && e.status === 404) return null; throw e;
   }), []);
   // quiet: refreshed every minute in the background, so no top bar each time
-  const statusMap = useLoad(() => buildingApi<{ units: Record<string, { status: DisplayStatus }> }>('/unit-status', { quiet: true }), []);
+  const statusMap = useLoad(() => buildingApi<{ units: typeof NO_UNITS }>('/unit-status', { quiet: true }), []);
   const floors = useLoad(() => api<Floor[]>('/floors'), []);
   const [pick, setPick] = useState<Pick | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -109,7 +111,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     ? <InPerson unit={pick.unitNumber} floorKey={pick.floorKey} sides={sides} label={walking ? `Unit ${pick.unitNumber}` : `See unit ${pick.unitNumber} in person`} onGo={(u, s) => { setSpin(false); walk.visit(u, s); }} /> : null;
   const stopWalk = walk.stop, lift = walk.lift;
   const calm = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorRank(b.floorKey) - floorRank(a.floorKey));
+  const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorOrder(b.floorKey) - floorOrder(a.floorKey));
   function addPoint(p: FloorPoint) {
     if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
     setErr(null);
@@ -175,6 +177,13 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
 
   const statuses = statusMap.data?.units ?? NO_UNITS;   // kept as one object: the 3D repaints its units only when it changes
   const status = useMemo<Record<string, DisplayStatus>>(() => Object.fromEntries(Object.entries(statuses).map(([k, v]) => [k, v.status])), [statuses]);
+  // what is in each unit, for the walk: as the office saved it, or as chosen on this screen for now
+  const shops = useMemo<Record<string, ShopKind>>(() => Object.fromEntries(Object.entries(statuses).flatMap(([k, v]) => (isShopKind(v.shopType) ? [[k, v.shopType]] : []))), [statuses]);
+  const kinds = useMemo(() => ({ ...shops, ...walk.tried }), [shops, walk.tried]);
+  async function saveKind(unit: string, shopType: ShopKind) {
+    const id = units.data?.find((u) => u.unitNumber === unit)?.id;
+    try { await api(`/units/${id}`, { method: 'PATCH', body: { shopType } }); setErr(null); statusMap.reload(); } catch (e) { setErr((e as Error).message); }
+  }
   const names = useMemo(() => Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name])), [floors.data]);
   // the small card beside the mouse: written straight into the page, so moving the mouse never redraws the dashboard
   const tip = useRef<HTMLDivElement>(null);
@@ -234,7 +243,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                       onFloorPointerDown={drawing && drawHow === 'pencil' ? pencilDown : undefined}
                       onFloorPointerMove={drawing && drawHow === 'pencil' ? pencilMove : undefined}
                       onFloorPointerUp={drawing && drawHow === 'pencil' ? pencilUp : undefined}
-                      marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.onAt} onSides={setSides} onHover={onHover}
+                      marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.onAt} kinds={kinds} onSides={setSides} onHover={onHover}
                       onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
                     <RefitOnExit walking={walking} />
                   </Bounds>
@@ -268,7 +277,11 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
             </nav>
           )}
           {walking && <WalkPanel floorName={stripFloors.find((f) => f.floorKey === walkFloor)?.name} unit={walk.unit} night={night}
-            onNight={() => setLook(night ? dayLook.current : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef}>{inPerson}</WalkPanel>}
+            onNight={() => setLook(night ? dayLook.current : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef}>
+            {walk.open && walkFloor && <ShownAs unit={walk.open} floorKey={walkFloor} stored={shops[walk.open]} tried={walk.tried[walk.open]} onTry={walk.show}
+              onSave={canEdit && units.data?.some((u) => u.unitNumber === walk.open) ? saveKind : undefined} />}
+            {inPerson}</WalkPanel>}
+          {walking && <ModelCredits />}
           {inPerson && !walking && <div className="spot-bar">{inPerson}</div>}
           {cutaway !== null && !drawing && !walking && !inPerson && (
             <div className="floor-hint">{stripFloors.find((f) => f.floorKey === cutaway)?.name ?? cutaway}{hideShell ? '' : ' · cut through the facade'} · click a unit</div>

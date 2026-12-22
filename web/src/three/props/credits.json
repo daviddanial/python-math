@@ -1,0 +1,38 @@
+[
+ {
+  "by": "Kenney (kenney.nl), Food Kit",
+  "licence": "CC0 1.0",
+  "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "url": "https://kenney.nl/assets/food-kit"
+ },
+ {
+  "by": "Eric Chadwick (Sheen Chair)",
+  "licence": "CC0 1.0",
+  "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SheenChair"
+ },
+ {
+  "by": "Eric Chadwick (Glam Velvet Sofa)",
+  "licence": "CC BY 4.0",
+  "terms": "https://creativecommons.org/licenses/by/4.0/",
+  "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/GlamVelvetSofa"
+ },
+ {
+  "by": "Eric Chadwick, Rico Cilliers (Glass Vase Flowers)",
+  "licence": "CC0 1.0",
+  "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/GlassVaseFlowers"
+ },
+ {
+  "by": "Rico Cilliers; materials by Eric Chadwick (Diffuse Transmission Plant)",
+  "licence": "CC BY 4.0",
+  "terms": "https://creativecommons.org/licenses/by/4.0/",
+  "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DiffuseTransmissionPlant"
+ },
+ {
+  "by": "Shopify (Materials Variants Shoe)",
+  "licence": "CC BY 4.0",
+  "terms": "https://creativecommons.org/licenses/by/4.0/",
+  "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MaterialsVariantsShoe"
+ }
+]

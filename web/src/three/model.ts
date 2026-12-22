@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { patchCorridor, setVisit } from './indoors';
 import { lampsIn } from './light';
 import { FloorPlan, Rooms, type Room, type RoomLook, type Solid } from './rooms';
-import { Layered, PICK_LAYER, UnitBatch, floorOrder, mergeByMaterial, mergeEdges, partsOf, solid, type Part } from './batch';
+import { Layered, PICK_LAYER, UnitBatch, mergeByMaterial, mergeEdges, partsOf, solid, type Part } from './batch';
+import { floorOrder } from './floors';
 
 /** unitNumber = the unit shown (after links); modelUnit = the model piece clicked; shapeId = a drawn shape. */
 export type Pick = { kind: 'unit'; unitNumber: string; floorKey: string; modelUnit?: string; shapeId?: string } | { kind: 'floor'; floorKey: string };
@@ -188,20 +189,23 @@ export class BuildingModel {
   }
   private made: Rooms | null = null;
   private behindGlass = new Map<string, THREE.Mesh[]>();   // the dark boxes behind the shop windows, by unit
+  private shopGlass = new Map<string, THREE.Mesh[]>();     // the panes of those windows
   /** Doors and rooms of every unit, worked out when first asked for. */
   get rooms(): Rooms {
     if (this.made) return this.made;
     const handles = new Map<string, THREE.Vector3>(), solids = new Map<string, Solid>();
     this.scene.traverse((o) => {
       if (o.userData.kind !== 'shopfront' || !o.userData.unit_number) return;
-      const unit = String(o.userData.unit_number), steel = new THREE.Box3(), back: THREE.Mesh[] = [];
+      const unit = String(o.userData.unit_number), steel = new THREE.Box3(), back: THREE.Mesh[] = [], panes: THREE.Mesh[] = [];
       o.traverse((c) => {
         const m = c as THREE.Mesh;
         if (!m.isMesh) return;
         const name = (m.material as THREE.Material).name;
         if (/STEEL/.test(name)) steel.expandByObject(m);   // the door's pull handles
         if (/SHOP_INTERIOR/.test(name)) back.push(m);
+        if (/SHOP_GLASS/.test(name)) panes.push(m);
       });
+      this.shopGlass.set(unit, [...(this.shopGlass.get(unit) ?? []), ...panes]);
       this.behindGlass.set(unit, [...(this.behindGlass.get(unit) ?? []), ...back]);
       if (!steel.isEmpty() && !handles.has(unit)) handles.set(unit, steel.getCenter(new THREE.Vector3()).applyMatrix4(this.toRoot));
     });
@@ -216,23 +220,25 @@ export class BuildingModel {
   private open: string[] = [];            // pieces shown as a room now
   private room: Room | null = null;
   leaveOut(pieces: Set<string>) { this.off = pieces; this.redraw(); }
-  /** Shows a unit (all its pieces) as a room one can stand in, instead of the one before; no keys = none. */
-  openRoom(keys: string[], look?: RoomLook) {
+  /** Shows a unit (all its pieces) as a room one can stand in, instead of the one before; no keys = none. Returns what stands in it. */
+  openRoom(keys: string[], look?: RoomLook): Room['solid'] {
     this.room?.dispose(); this.room = null; this.open = [];
     if (keys.length && look && this.units) {
-      this.room = this.rooms.build(keys, look, this.units.layer.object.material as THREE.Material);
+      const rooms = this.rooms;
+      this.room = rooms.build(keys, { ...look, street: keys.flatMap((k) => this.shopGlass.get(k) ?? []) });
       this.open = keys;
       this.drawn.add(this.room.group);
       this.room.group.updateMatrixWorld(true);
     }
     this.redraw();
+    return this.room?.solid ?? null;
   }
   private redraw() {
     const of = (keys: Iterable<string>) => new Set([...keys].flatMap((k) => this.pieces.get(k)?.meshes ?? []));
     this.units?.layer.without(of([...this.off, ...this.open]));
-    // the boxes behind the shop windows of that whole floor: the neighbours' reach into the room
-    const floors = new Set(this.open.map((k) => this.rooms.floorOf(k))), back = new Set([...this.behindGlass].flatMap(([k, m]) => (floors.has(this.pieces.get(k)?.floorKey ?? '') ? m : [])));
-    for (const l of this.facade) l.without(back);
+    // its shop window: the dark box behind it, and the panes, for the room has clean ones (what else is dark in there: notInRoom)
+    const window_ = new Set(this.open.flatMap((k) => [...(this.behindGlass.get(k) ?? []), ...(this.shopGlass.get(k) ?? [])]));
+    for (const l of this.facade) l.without(window_);
     lampsIn(this.room?.box ?? null);
     // a room drawn in the map editor is a mesh of its own: while it is open it is there for clicks only
     this.scene.traverse((o) => { if (o.userData.shape_id) o.layers.set(this.open.includes(`shape:${o.userData.shape_id}`) ? PICK_LAYER : 0); });
@@ -259,6 +265,7 @@ export class BuildingModel {
   release() {
     this.dropOutlines();
     this.openRoom([]);
+    this.made?.release();
     for (const l of [...this.facade, ...this.inside()]) {
       l.object.geometry.dispose();
       const m = l.object.material as THREE.MeshStandardMaterial;

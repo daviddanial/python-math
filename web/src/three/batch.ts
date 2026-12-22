@@ -15,8 +15,6 @@ import { patchShops, wallsOf } from './indoors';
  */
 export const PICK_LAYER = 1;   // the model's own pieces: found by clicks, never drawn
 
-export const floorOrder = (key: string) => (key === 'ground' ? 0 : key.startsWith('b') ? -Number(key.slice(1)) : Number(key));
-
 export interface Part { mesh: THREE.Mesh; start: number; count: number; rank: number }   // rank: the floor's order
 
 const materialsOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[];
@@ -155,10 +153,10 @@ export function mergeByMaterial(meshes: { mesh: THREE.Mesh; rank: number }[], to
 function unitMaterial() {
   const m = new THREE.MeshLambertMaterial({ name: 'UNITS', vertexColors: true, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
   addPatch(m, 'glow', (s) => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 glow;\nvarying vec4 vGlow;')
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 glow;\nvarying vec3 vGlow;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vGlow;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow.rgb;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGlow;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow;');
   });
   patchShops(m);   // seen from the corridors: a shop front (three/indoors.ts)
   return m;
@@ -173,7 +171,7 @@ export class UnitBatch {
     const { geometry, order, firstVertex, ends } = mergeParts(parts.map((p) => p.part), toRoot);
     const n = geometry.getAttribute('position').count;
     geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.8), 3));
-    geometry.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+    geometry.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     geometry.setAttribute('wall', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
     order.forEach((p, k) => {
       const u = unitOf.get(p)!;
@@ -183,10 +181,9 @@ export class UnitBatch {
     mesh.name = 'DRAWN_UNITS'; mesh.castShadow = mesh.receiveShadow = true;
     this.layer = new Layered(mesh, ends, runsOf(order));
   }
-  /** `let_`: the unit has a tenant (its shop is drawn with goods while walking). */
-  paint(unit: string, color: THREE.Color, glow: THREE.Color, glowBy: number, let_ = false) {
+  paint(unit: string, color: THREE.Color, glow: THREE.Color, glowBy: number) {
     const g = this.layer.object.geometry, c = g.getAttribute('color') as THREE.BufferAttribute, e = g.getAttribute('glow') as THREE.BufferAttribute;
-    for (const r of this.range.get(unit) ?? []) for (let i = r.v0; i < r.v1; i++) { c.setXYZ(i, color.r, color.g, color.b); e.setXYZW(i, glow.r * glowBy, glow.g * glowBy, glow.b * glowBy, let_ ? 1 : 0); }
+    for (const r of this.range.get(unit) ?? []) for (let i = r.v0; i < r.v1; i++) { c.setXYZ(i, color.r, color.g, color.b); e.setXYZ(i, glow.r * glowBy, glow.g * glowBy, glow.b * glowBy); }
     c.needsUpdate = e.needsUpdate = true;
   }
   /** Works out the shop fronts for the walk; returns the way they run. */

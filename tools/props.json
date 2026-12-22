@@ -1,0 +1,52 @@
+{
+  "sources": {
+    "kenney": {"author": "Kenney (kenney.nl), Food Kit", "licence": "CC0 1.0", "url": "https://kenney.nl/assets/food-kit (files from https://github.com/pmndrs/market-assets)", "screen": true},
+    "khronos": {"author": "", "licence": "CC0 1.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets"}
+  },
+  "sets": {
+    "food": {
+      "burger": {"source": "kenney", "file": "food/burger/model.gltf", "wide": 0.115, "gloss": 0.16},
+      "doubleBurger": {"source": "kenney", "file": "food/burger-cheese-double/model.gltf", "wide": 0.115, "gloss": 0.16, "tris": 300},
+      "fries": {"source": "kenney", "file": "food/fries/model.gltf", "high": 0.15, "gloss": 0.12, "tris": 360},
+      "hotdog": {"source": "kenney", "file": "food/hot-dog/model.gltf", "high": 0.06, "gloss": 0.18},
+      "sub": {"source": "kenney", "file": "food/sub/model.gltf", "high": 0.08, "gloss": 0.12, "tris": 380},
+      "sandwich": {"source": "kenney", "file": "food/sandwich/model.gltf", "high": 0.075, "gloss": 0.1},
+      "pizza": {"source": "kenney", "file": "food/pizza/model.gltf", "wide": 0.32, "gloss": 0.18, "tris": 420},
+      "salad": {"source": "kenney", "file": "food/salad/model.gltf", "wide": 0.19, "gloss": 0.2},
+      "donut": {"source": "kenney", "file": "food/donut-chocolate/model.gltf", "wide": 0.095, "gloss": 0.3},
+      "pinkDonut": {"source": "kenney", "file": "food/donut-sprinkles/model.gltf", "wide": 0.095, "gloss": 0.3},
+      "croissant": {"source": "kenney", "file": "food/croissant/model.gltf", "wide": 0.14, "gloss": 0.2},
+      "muffin": {"source": "kenney", "file": "food/muffin/model.gltf", "high": 0.075, "gloss": 0.1},
+      "cupcake": {"source": "kenney", "file": "food/cupcake/model.gltf", "high": 0.1, "gloss": 0.15},
+      "cake": {"source": "kenney", "file": "food/cake-birthday/model.gltf", "wide": 0.24, "gloss": 0.2, "without": [], "tris": 560},
+      "pie": {"source": "kenney", "file": "food/pie/model.gltf", "wide": 0.26, "gloss": 0.15},
+      "sundae": {"source": "kenney", "file": "food/sundae/model.gltf", "high": 0.2, "gloss": 0.35, "tris": 260},
+      "iceCream": {"source": "kenney", "file": "food/ice-cream/model.gltf", "high": 0.19, "gloss": 0.2},
+      "paperCup": {"source": "kenney", "file": "food/soda/model.gltf", "high": 0.17, "gloss": 0.2, "first": ["purple"]},
+      "juice": {"source": "kenney", "file": "food/soda-glass/model.gltf", "high": 0.16, "gloss": 0.45, "first": ["purple"]},
+      "can": {"source": "kenney", "file": "food/soda-can/model.gltf", "high": 0.122, "gloss": 0.55, "first": ["red"]},
+      "soda": {"source": "kenney", "file": "food/soda-bottle/model.gltf", "high": 0.24, "gloss": 0.5},
+      "frappe": {"source": "kenney", "file": "food/frappe/model.gltf", "high": 0.18, "gloss": 0.25},
+      "cocktail": {"source": "kenney", "file": "food/cocktail/model.gltf", "high": 0.17, "gloss": 0.55},
+      "redWine": {"source": "kenney", "file": "food/wine-red/model.gltf", "high": 0.31, "gloss": 0.55},
+      "whiteWine": {"source": "kenney", "file": "food/wine-white/model.gltf", "high": 0.31, "gloss": 0.55},
+      "ketchup": {"source": "kenney", "file": "food/bottle-ketchup/model.gltf", "high": 0.17, "gloss": 0.4},
+      "mustard": {"source": "kenney", "file": "food/bottle-musterd/model.gltf", "high": 0.17, "gloss": 0.4},
+      "paperBag": {"source": "kenney", "file": "food/bag/model.gltf", "high": 0.27, "gloss": 0.04},
+      "plate": {"source": "kenney", "file": "food/plate/model.gltf", "wide": 0.25, "gloss": 0.5},
+      "lemon": {"source": "kenney", "file": "food/lemon/model.gltf", "wide": 0.075, "gloss": 0.25},
+      "orange": {"source": "kenney", "file": "food/orange/model.gltf", "wide": 0.08, "gloss": 0.25}
+    },
+    "seats": {
+      "loungeChair": {"source": "khronos", "file": "SheenChair.glb", "author": "Eric Chadwick (Sheen Chair)", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SheenChair", "high": 0.8, "tris": 1400, "first": ["fabric"], "without": ["label"]},
+      "velvetSofa": {"source": "khronos", "file": "GlamVelvetSofa.glb", "author": "Eric Chadwick (Glam Velvet Sofa)", "licence": "CC BY 4.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/GlamVelvetSofa", "high": 0.8, "tris": 2500, "first": ["fabric"]}
+    },
+    "green": {
+      "flowers": {"source": "khronos", "file": "GlassVaseFlowers.glb", "author": "Eric Chadwick, Rico Cilliers (Glass Vase Flowers)", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/GlassVaseFlowers", "high": 0.3, "tris": 700, "without": ["Flowers2", "Glass"]},
+      "pottedPlant": {"source": "khronos", "file": "DiffuseTransmissionPlant.glb", "author": "Rico Cilliers; materials by Eric Chadwick (Diffuse Transmission Plant)", "licence": "CC BY 4.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DiffuseTransmissionPlant", "high": 0.6, "without": ["firefly"], "keep": {"leaves": 1900, "pot": 260, "dirt": 90}}
+    },
+    "shoes": {
+      "sneaker": {"source": "khronos", "file": "MaterialsVariantsShoe.glb", "author": "Shopify (Materials Variants Shoe)", "licence": "CC BY 4.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MaterialsVariantsShoe", "long": 0.29, "tris": 900, "turn": 90, "hue": [180, 240]}
+    }
+  }
+}

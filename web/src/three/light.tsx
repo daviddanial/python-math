@@ -46,6 +46,9 @@ export function receiveAir(m: THREE.Material) {
         if (uAirOn > 0.0) {
           vec3 airN = (vec4(normal, 0.0) * viewMatrix).xyz;
           vec3 airP = ((vec4(-vViewPosition, 1.0) - viewMatrix[3]) * viewMatrix).xyz + airN * uAirStep * 1.05;   // a step off the surface
+          #ifdef MIRRORED   // seen in a mirror (three/rooms.ts): the light of the place itself
+            airN = mat3(uFlip) * airN; airP = (uFlip * vec4(airP, 1.0)).xyz;
+          #endif
           vec3 q = (airP - uAirMin) * uAirScale;
           vec2 side = min(q.xz, 1.0 - q.xz) * 14.0;   // the grid ends softly a few metres from the building
           float inside = clamp(min(side.x, side.y), 0.0, 1.0) * clamp((1.0 - q.y) * 24.0, 0.0, 1.0) * step(-0.1, q.y) * uAirOn;
@@ -64,6 +67,15 @@ export function receiveAir(m: THREE.Material) {
             #endif
           }
         }`);
+  });
+}
+
+/** The dark sheets behind the building's shop windows: right from afar, but not in the open room (after receiveAir). */
+export function notInRoom(m: THREE.Material) {
+  addPatch(m, 'away', (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      vec3 here = ((vec4(-vViewPosition, 1.0) - viewMatrix[3]) * viewMatrix).xyz;
+      if (all(greaterThan(here, uRoomMin)) && all(lessThan(here, uRoomMax))) discard;`);
   });
 }
 
@@ -98,7 +110,8 @@ const LAYER_SHADER = `
   }`;
 
 type Drawn = { object: THREE.Mesh };
-export interface Shaped { facade: Drawn[]; inside: Drawn[]; box: THREE.Box3; facadeOn: boolean; cut: THREE.Plane | null }
+/** `wait`: ms until the light from the sky is worked out again (while somebody walks: once they stand still). */
+export interface Shaped { facade: Drawn[]; inside: Drawn[]; box: THREE.Box3; facadeOn: boolean; cut: THREE.Plane | null; wait?: number }
 
 export class LightRig {
   readonly sun = new THREE.DirectionalLight();
@@ -199,7 +212,7 @@ export class LightRig {
     for (const l of b.inside) twin(l, this.plain, true);
     for (const [m, t] of this.twinOf) if (!seen.has(m)) { t.removeFromParent(); this.twinOf.delete(m); }
     cancelAnimationFrame(this.raf); clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.begin(), this.grid ? 30 : 0);   // several changes at once: worked out once
+    this.timer = window.setTimeout(() => this.begin(), b.wait ?? (this.grid ? 30 : 0));   // several changes at once: worked out once
     this.invalidate();
   }
 

@@ -70,13 +70,14 @@ export function building3dRoutes(app: FastifyInstance, db: Db) {
     const { code } = z.object({ code: z.string() }).parse(req.params);
     const bid = await buildingId(db, req.user.companyId, code);
     const { rows } = await db.query(
-      `SELECT s.unit_number, s.status, lv."rentDays", lv."billDays", lv."contractDays", CURRENT_DATE AS as_of
-         FROM unit_status s LEFT JOIN (${LEASE_VIEW_SQL}) lv ON lv."unitId" = s.id WHERE s.building_id = $1`, [bid]);
+      `SELECT s.unit_number, s.status, u.shop_type, lv."rentDays", lv."billDays", lv."contractDays", CURRENT_DATE AS as_of
+         FROM unit_status s JOIN unit u ON u.id = s.id LEFT JOIN (${LEASE_VIEW_SQL}) lv ON lv."unitId" = s.id WHERE s.building_id = $1`, [bid]);
     const units: Record<string, unknown> = {};
     for (const r of rows) {
       units[r.unit_number] = {
         status: displayStatus(r.status, r.rentDays, r.contractDays),
         rentDays: r.rentDays, billDays: r.billDays, contractDays: r.contractDays,
+        shopType: r.shop_type,   // what the unit is shown as in the 3D person view
       };
     }
     return { asOf: rows[0]?.as_of ?? null, units };
