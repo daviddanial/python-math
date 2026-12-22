@@ -87,6 +87,12 @@ Open `http://<VPS-IP>:8089` and log in as admin. Then check:
 
 - [ ] **Dashboard** is the first page after login (numbers + 3D + late payers).
 - [ ] Do the feature checks in `AGENT_RUNBOOK.md` §5b (login photos, QR page, parking, 3D map editing, SMS) on port 8089.
+- [ ] **Walk inside** on the Dashboard:
+  - You start on the street in front of the main door (granite piers, glass doors, the alley behind).
+  - Click the floor to walk in. Lift → 2 and Lift → 7 (tower) land on corridors.
+  - **Night**: lit shops and lamps; the sign boards glow and stay **blank** (no shop names: the owner adds them later).
+  - **Numbers** stays unticked until someone ticks it.
+  - Steps and limits: `docs/WALK_AND_NIGHT.md`.
 
 **GATE 4.** All the boxes are ticked.
 

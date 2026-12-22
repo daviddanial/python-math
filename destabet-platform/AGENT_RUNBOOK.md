@@ -124,8 +124,14 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
   - on a phone the menu is ☰, Tenants shows short rows (tap to open), grouped by floor;
   - the QR page shows "Call for price" unless Settings → "Show rent prices on the QR page" is on;
   - Parking opens in **Gate** mode: exit → pay (cash / telebirr / CBE Birr / other; transaction ID needed for non-cash) → receipt on screen and printed (auto-print option);
-  - the "Look" menu on the 3D view: Soft / Sharp / Blueprint;
+  - the "Look" menu on the 3D view: Soft / Sharp / Blueprint / Night;
   - Settings → SMS: Amharic + English default texts; the firmer repeat-late warning is **off** until ticked.
+- [ ] **Walk inside + Night** (`docs/WALK_AND_NIGHT.md`, "Check after a deploy"):
+  - Dashboard → Walk inside starts at the main door; two clicks on the floor walk you into the alley.
+  - Lift → 2 lands on the corridor, not inside a shop.
+  - Night: lamps glow, and the sign boards glow but stay blank. Day goes back.
+  - Numbers ticked while walking: the numbers are on the shop walls near you.
+  - The QR page on a phone: Walk inside, tap, drag, lift, Night, Stop walking.
 
 ## 6. Phase 4: 3D pipeline with SAMPLE drawings (proves the toolchain)
 

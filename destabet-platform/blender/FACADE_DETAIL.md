@@ -86,7 +86,17 @@ Shopfronts follow the units, so with the real unit list the shopfronts move to t
 | `MAT_ALLEY_CHECKER`, `MAT_PENDANT_DOME_*`, `MAT_KIOSK_GLASS` | alley floor (drawn 2 × 2 checker texture), amber / pale yellow glowing lamp domes, clear kiosk glass |
 
 The glass must reflect in three.js. The app gives facade materials a sky reflection map made in the browser:
-`skyEnv()` in `web/src/three/Building.tsx`, with no HDR download. Unit colours are left untouched.
+`skyEnv()` in `web/src/three/Building.tsx`, with no HDR download. Glass, metal and polished stone (roughness < 0.35)
+get it; black granite without it reads as a black hole at eye level. Unit colours are left untouched.
+
+**Walk inside and Night depend on these names** (`docs/WALK_AND_NIGHT.md`). Keep them when you rebuild:
+- `*Entrance_Steps*` + `*AlleyFloor*`: the walk starts 6 m out from the steps, facing the alley.
+- `*Entrance_Glass*`: the main door, walked through.
+- `MAT_SHOP_INTERIOR`, `MAT_SIGN_BLANK_*`, `MAT_PENDANT_DOME_*`, `MAT_LAMP_WHITE`, `MAT_SOFFIT_INSET_LIGHT`,
+  `MAT_SKYLIGHT_GLASS`, `MAT_GLAZED_GLASS`: lit at night.
+- `MAT_CW_INTERIOR`, `MAT_WINDOW_GLASS`: tower windows lit here and there at night.
+
+Sign boards stay blank: no names or logos in the model. The owner adds the names later.
 No `KHR_materials_transmission`: it doubles the render cost on phones.
 
 ## 4. Run it

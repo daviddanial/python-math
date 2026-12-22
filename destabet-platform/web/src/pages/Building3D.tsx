@@ -7,6 +7,9 @@ import type { Floor, Tenant } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
 import { Building, LOOKS, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Look, type Pick } from '../three/Building';
 import { SiteLayer } from '../three/Building';
+import { NightBloom, SceneLights, SkyDome } from '../three/Night';
+import { RefitOnExit } from '../three/Walk';
+import { WalkPanel, floorLabel, floorRank, useWalk } from '../three/WalkPanel';
 import { MapEditor, rectFrom, type DrawHow, type MapData, type Marks, type Tool, type UnitRow } from './MapEditor';
 import { BarFallback, Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
 import { BillPayment, CollectRent } from './Payments';
@@ -24,8 +27,6 @@ interface Summary {
 
 const FACADE_KEY = 'destabet.hideFacade';
 /** Short floor label for the strip: G, 1 … 10, B1. */
-const floorLabel = (k: string) => (k === 'ground' ? 'G' : /^b\d+$/i.test(k) ? k.toUpperCase() : k);
-const floorRank = (k: string) => (k === 'ground' ? 0 : /^b\d+$/i.test(k) ? -Number(k.slice(1)) : Number(k) || 0);
 
 export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange }: {
   focusFloor?: string | null; // Dashboard floor list: show the building up to this floor (null = all)
@@ -94,6 +95,14 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const chooseFloor = (k: string | null) => { setCutaway(k); setPick(k ? { kind: 'floor', floorKey: k } : null); onFloorChange?.(k); };
   // 360°: the camera turns slowly round the building (or round the chosen floor); any drag stops it
   const [spin, setSpin] = useState(false);
+  // Walk inside: eye level, from the main door (three/Walk.tsx). The floor strip is the lift while walking.
+  const walk = useWalk(), walking = walk.walking, walkFloor = walk.floor;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const night = look === 'night';
+  const dayLook = useRef<Look>(look === 'night' ? 'soft' : look);   // Night ↔ the day look chosen before
+  useEffect(() => { if (look !== 'night') dayLook.current = look; }, [look]);
+  const startWalk = () => { setEditing(false); setTool('choose'); setDraft(null); setSpin(false); walk.start(); };
+  const stopWalk = walk.stop, lift = walk.lift;
   const calm = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorRank(b.floorKey) - floorRank(a.floorKey));
   function addPoint(p: FloorPoint) {
@@ -177,7 +186,10 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
         <label className="check"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> Numbers</label>
         {siteUrl && <label className="check"><input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Site</label>}
         {siteUrl && showSite && <span className="muted" style={{ fontSize: 11 }}>Map © OpenStreetMap contributors (ODbL)</span>}
-        {canEdit && <button className={editing ? 'active' : 'secondary'} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); setTool('choose'); }}>
+        <button className={walking ? 'active' : 'secondary'} onClick={() => (walking ? stopWalk() : startWalk())} disabled={editing}
+          title={editing ? 'Close the map editor first (Done editing)' : 'See the building as a visitor would, at eye level: start at the main door and click the floor to walk'}>
+          {walking ? 'Stop walking' : 'Walk inside'}</button>
+        {canEdit && <button className={editing ? 'active' : 'secondary'} disabled={walking} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); setTool('choose'); }}>
           {editing ? 'Done editing' : 'Edit 3D map'}</button>}
         {(geometrySource === 'rough' || model.data?.geometrySource === 'rough') && (
           <span className="badge approx" title="Built from a photo and rough sizes, not from measured plans. Unit positions and sizes are indicative only.">
@@ -189,14 +201,14 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
       </div>
       <ErrorBox error={model.error ?? statusMap.error ?? err} />
       <div className="viewer-body">
-        <div className="canvas-wrap" style={{ background: LOOKS.find((l) => l.id === look)?.bg }}>
+        <div className={`canvas-wrap${walking ? ' walking' : ''}`} ref={wrapRef} style={{ background: LOOKS.find((l) => l.id === look)?.bg }}>
           {model.data && (
             <ModelBoundary><Canvas camera={{ position: [30, 25, 30], fov: 45 }} dpr={[1, 2]} gl={{ antialias: true }}>
-              <hemisphereLight args={['#ffffff', '#b9c2cf', 0.55]} />
-              <ambientLight intensity={0.45} />
-              <directionalLight position={[20, 40, 10]} intensity={1.2} />
+              <SceneLights night={night} />
+              {(walking || night) && <SkyDome night={night} />}
+              {night && <NightBloom />}
               <Suspense fallback={<BarFallback />}>
-                <Bounds fit clip observe margin={1.2}>
+                <Bounds fit clip observe={!walking} margin={1.2}>
                   <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
                     look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
                     labels={showLabels} floorNames={Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name]))}
@@ -204,33 +216,38 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                     onFloorPointerDown={drawing && drawHow === 'pencil' ? pencilDown : undefined}
                     onFloorPointerMove={drawing && drawHow === 'pencil' ? pencilMove : undefined}
                     onFloorPointerUp={drawing && drawHow === 'pencil' ? pencilUp : undefined}
-                    marks={editing ? marks : undefined}
+                    marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.setFloor}
                     onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
+                  <RefitOnExit walking={walking} />
                 </Bounds>
               </Suspense>
               {siteUrl && showSite && (
                 <Suspense fallback={null}><SiteLayer url={siteUrl} bg={LOOKS.find((l) => l.id === look)?.bg} /></Suspense>
               )}
-              <OrbitControls makeDefault autoRotate={spin} autoRotateSpeed={1.6} onStart={() => setSpin(false)} />
+              {!walking && <OrbitControls makeDefault autoRotate={spin} autoRotateSpeed={1.6} onStart={() => setSpin(false)} />}
             </Canvas></ModelBoundary>
           )}
           {/* quiet floor strip: every floor one click away, with the facade on (the building is cut at that floor) or off */}
           {stripFloors.length > 0 && !drawing && (
-            <nav className="floor-strip" aria-label="Floors">
-              <button className={`all ${cutaway === null ? 'on' : ''}`} aria-pressed={cutaway === null} title="Whole building" onClick={() => chooseFloor(null)}>All</button>
+            <nav className="floor-strip" aria-label={walking ? 'Lift' : 'Floors'}>
+              {walking ? <span className="lift" title="Walking: the floors are a lift">Lift</span>
+                : <button className={`all ${cutaway === null ? 'on' : ''}`} aria-pressed={cutaway === null} title="Whole building" onClick={() => chooseFloor(null)}>All</button>}
               <hr />
-              {stripFloors.map((f) => (
-                <button key={f.id} className={cutaway === f.floorKey ? 'on' : ''} aria-pressed={cutaway === f.floorKey} title={f.name}
-                  onClick={() => chooseFloor(cutaway === f.floorKey ? null : f.floorKey)}>{floorLabel(f.floorKey)}</button>
-              ))}
-              {!calm && <>
+              {stripFloors.map((f) => {
+                const on = (walking ? walkFloor : cutaway) === f.floorKey;
+                return <button key={f.id} className={on ? 'on' : ''} aria-pressed={on} title={walking ? `Lift to ${f.name}` : f.name}
+                  onClick={() => (walking ? lift(f.floorKey) : chooseFloor(cutaway === f.floorKey ? null : f.floorKey))}>{floorLabel(f.floorKey)}</button>;
+              })}
+              {!calm && !walking && <>
                 <hr />
                 <button className={`spin ${spin ? 'on' : ''}`} aria-pressed={spin} title="Turn 360° round the building or the chosen floor (drag to stop)"
                   onClick={() => setSpin((v) => !v)}>360°</button>
               </>}
             </nav>
           )}
-          {cutaway !== null && !drawing && (
+          {walking && <WalkPanel floorName={stripFloors.find((f) => f.floorKey === walkFloor)?.name} night={night}
+            onNight={() => setLook(night ? dayLook.current : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef} />}
+          {cutaway !== null && !drawing && !walking && (
             <div className="floor-hint">{stripFloors.find((f) => f.floorKey === cutaway)?.name ?? cutaway}{hideShell ? '' : ' · cut through the facade'} · click a unit</div>
           )}
         </div>
