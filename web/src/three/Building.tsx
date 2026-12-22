@@ -48,6 +48,12 @@ export function resolvePick(o: THREE.Object3D | null): Pick | null {
   return null;
 }
 
+/** Interior detail (blender/interior_kit.py: atrium railings, columns): shown with its floor, never takes a click. */
+export function inInterior(o: THREE.Object3D | null) {
+  for (let n = o; n; n = n.parent) if (n.userData?.kind === 'interior') return true;
+  return false;
+}
+
 /** Part of the architectural facade (glass, aluminium, shop fronts, signs): never recoloured by unit status. */
 export function inFacade(o: THREE.Object3D | null) {
   for (let n = o; n; n = n.parent) if (['shell', 'shopfront', 'sign'].includes(n.userData?.kind)) return true;
@@ -214,6 +220,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
         for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[])
           if (m.color && !structure.some((x) => x.m === m)) structure.push({ m, orig: m.color.clone() });
       }
+      if (inInterior(mesh)) { mesh.raycast = () => {}; return; }   // railings and columns: a click goes to the unit behind
       if (inFacade(mesh)) {   // reflections on glass and aluminium; shop fronts stay clickable, the rest never steals clicks
         const mine = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) => {
           if (!otherMats.has(m)) return m;
@@ -456,11 +463,45 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   );
 }
 
-/** Ground context around the building (site.glb built with Sculta from OpenStreetMap): roads, kerbs, islands, neighbours. */
-export function SiteLayer({ url }: { url: string }) {
+/** Ground context around the building (site.glb built with Sculta from OpenStreetMap): roads, kerbs, islands, neighbours.
+ *  A quiet backdrop: never clickable, its colours pulled toward the page background (more in the dark Blueprint look)
+ *  so the building stays the subject, and its far edges fade into the background with a fog that follows the camera. */
+export function SiteLayer({ url, bg }: { url: string; bg?: string }) {
   const { scene } = useGLTF(url);
   useMemo(() => {
-    scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.raycast = () => {}; });
-  }, [scene]);
-  return <primitive object={scene} />;
+    const toward = bg ? new THREE.Color(bg) : null;
+    const k = toward && toward.getHSL({ h: 0, s: 0, l: 0 }).l < 0.3 ? 0.6 : 0.35;
+    scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.raycast = () => {};
+      for (const mat of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
+        if (!mat.color) continue;
+        if (!mat.userData.builtColor) mat.userData.builtColor = mat.color.clone();   // as built, before any look
+        mat.color.copy(mat.userData.builtColor as THREE.Color);
+        if (toward) mat.color.lerp(toward, k);
+      }
+    });
+  }, [scene, bg]);
+  return <><primitive object={scene} />{bg && <SiteFog color={bg} />}</>;
+}
+
+/** Fog in the background colour, starting beyond the building whatever the zoom: the 440 m site ends softly. */
+function SiteFog({ color }: { color: string }) {
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls) as unknown as { target?: THREE.Vector3 } | null;
+  useEffect(() => {
+    const f = new THREE.Fog(color, 200, 600);
+    scene.fog = f;
+    return () => { if (scene.fog === f) scene.fog = null; };
+  }, [scene, color]);
+  useFrame(() => {
+    const f = scene.fog as THREE.Fog | null;
+    if (!f) return;
+    const d = controls?.target ? camera.position.distanceTo(controls.target) : camera.position.length();
+    f.near = d * 1.25 + 30;   // the building (about 80 m long) stays clear of it
+    f.far = d * 2.6 + 160;
+  });
+  return null;
 }

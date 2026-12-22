@@ -31,6 +31,9 @@ FACINGS = ("south", "north", "east", "west")
 
 
 # ---------------------------------------------------------------- init ---------------------------------------
+
+SIDES = ("front", "back", "tip")   # outline runs with their own facade line (see cmd_build)
+
 def cmd_init(a):
     """Starter spec listing every DB unit (with its DB size). --template keeps the building settings of an earlier
     spec (footprint/outline, corridor, heights, photos, per-floor overrides) and only refreshes floors and units."""
@@ -154,12 +157,13 @@ def place_floor(f, spec, errors, warnings):
     dx, dy = float(fp.get("offset_x_m", 0)), float(fp.get("offset_y_m", 0))
     if fp.get("outline"):   # real shape (e.g. traced from a map): units are cut to it
         outline = Polygon([(float(x) + dx, float(y) + dy) for x, y in fp["outline"]]).buffer(0)
-        for side in ("front", "back"):
+        for side in SIDES:
             line = spec.get(f"_{side}_line")
             if f.get(f"{side}_setback_m") and line is not None:
                 # open galleries along the street (and along the back, when the back mirrors the front): the shop
                 # fronts stand this far behind the outline (= the railing line). The gallery slabs and railings are
-                # added by blender/facade_kit.py, not as units.
+                # added by blender/facade_kit.py, not as units. `tip` = a block at one end with its own, flat facade
+                # (tip_setback_m: wall thickness, or a balcony on the top floor).
                 cut = outline.difference(line.buffer(float(f[f"{side}_setback_m"]), cap_style=2, join_style=1, resolution=8))
                 outline = max(pieces(cut), key=lambda g: g.area) if not cut.is_empty else cut
         if f.get("clip_box"):   # e.g. a tower over one end of the podium: [x_min, y_min, x_max, y_max]
@@ -189,8 +193,16 @@ def place_floor(f, spec, errors, warnings):
         if a > c - 2:
             errors.append(f"floor {k}: atrium_m {a} must be at least 2 m narrower than the corridor ({c} m) to leave galleries")
             return None
-        ym = oy + D / 2
-        void = box(ox + ends, ym - a / 2, ox + W - ends, ym + a / 2).intersection(outline)
+        ym = float(corridor["atrium_centre_y_m"]) if corridor.get("atrium_centre_y_m") is not None else oy + D / 2
+        x0 = float(corridor["atrium_from_x_m"]) if corridor.get("atrium_from_x_m") is not None else ox + ends
+        x1 = float(corridor["atrium_to_x_m"]) if corridor.get("atrium_to_x_m") is not None else ox + W - ends
+        if x1 - x0 < a:
+            errors.append(f"floor {k}: the atrium is shorter than it is wide (atrium_from_x_m / atrium_to_x_m)")
+            return None
+        if corridor.get("atrium_round_ends"):   # galleries curve round the ends of the void (stadium shape)
+            void = LineString([(x0 + a / 2, ym), (x1 - a / 2, ym)]).buffer(a / 2, resolution=12).intersection(outline)
+        else:
+            void = box(x0, ym - a / 2, x1, ym + a / 2).intersection(outline)
         common = [g for c0 in common for g in pieces(c0.difference(void))]
     units = [norm_unit(u) for u in (f.get("units") or [])]
     for u in units:
@@ -373,14 +385,17 @@ def massing(floors, ftf):
     for f in order:
         if blocks and blocks[-1]["footprint"] == f["footprint"]:
             blocks[-1]["z1"] = f["elevation_m"] + ftf
+            blocks[-1]["top"] = f
         else:
-            blocks.append({"footprint": f["footprint"], "z0": f["elevation_m"], "z1": f["elevation_m"] + ftf})
+            blocks.append({"footprint": f["footprint"], "z0": f["elevation_m"], "z1": f["elevation_m"] + ftf, "top": f})
     segments, roofs = [], []
     for i, b in enumerate(blocks):
         shell = Polygon(b["footprint"]).buffer(0.15, join_style="mitre")
         segments.append({"z0": round(b["z0"], 4), "z1": round(b["z1"], 4), "polygon": ring(shell)})
         above = Polygon(blocks[i + 1]["footprint"]).buffer(0.15, join_style="mitre") if i + 1 < len(blocks) else None
         exposed = shell.difference(above) if above is not None else shell
+        if b["top"].get("atrium_void"):   # the void runs up to the roof: leave the opening for the skylight
+            exposed = exposed.difference(Polygon(b["top"]["atrium_void"]))
         for p in pieces(exposed, 0.5):
             roofs.append({"z": round(b["z1"], 4), "polygon": ring(p)})
     return segments, roofs
@@ -425,7 +440,9 @@ def cmd_build(a):
     # back:  {path: [the outline's back points, right to left as seen from the street], smooth: true} - only when the
     #        back mirrors the front (galleries on both sides; floors then take back_setback_m like front_setback_m).
     # smooth = the map's straight pieces become one smooth curve (the same curve the facade kit uses)
-    for side in ("front", "back"):
+    # tip:   {path: [the outline's points round one end, in the same order], smooth: false} - a block at the end with
+    #        flat walls and no gallery (its floors take tip_setback_m)
+    for side in SIDES:
         fr = spec.get(side) or {}
         if not fr.get("path"):
             continue

@@ -643,7 +643,7 @@ html[data-theme="copper_night"] .toast button.link { color: #44514f; }
   font-weight: 600; font-variant-numeric: tabular-nums; }
 .floor-strip button:hover { background: var(--primary-soft); color: var(--primary-strong); filter: none; }
 .floor-strip button.on { background: var(--primary); color: var(--primary-ink); }
-.floor-strip button.all { font-size: 11px; font-weight: 500; }
+.floor-strip button.all, .floor-strip button.spin { font-size: 11px; font-weight: 500; }
 .floor-strip hr { border: 0; border-top: 1px solid var(--line); margin: 2px 4px; }
 .floor-hint { position: absolute; left: 10px; bottom: 10px; z-index: 2; font-size: 12px; color: var(--muted); padding: 4px 8px; border-radius: 8px;
   background: color-mix(in srgb, var(--surface) 75%, transparent); pointer-events: none; }
