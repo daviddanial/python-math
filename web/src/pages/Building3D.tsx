@@ -7,7 +7,7 @@ import type { Floor, Tenant } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
 import { Building, LOOKS, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Look, type Pick } from '../three/Building';
 import { SiteLayer } from '../three/Building';
-import { MapEditor, rectFrom, type DrawHow, type MapData, type Tool, type UnitRow } from './MapEditor';
+import { MapEditor, rectFrom, type DrawHow, type MapData, type Marks, type Tool, type UnitRow } from './MapEditor';
 import { BarFallback, Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
 import { BillPayment, CollectRent } from './Payments';
 
@@ -60,7 +60,8 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const [mapData, setMapData] = useState<MapData | null>(null);
   const units = useLoad(() => (canEdit ? api<UnitRow[]>('/units') : Promise.resolve([] as UnitRow[])), [canEdit]);
   const [editing, setEditing] = useState(canEdit && !!editUnit);
-  const [tool, setTool] = useState<Tool>('link');
+  const [tool, setTool] = useState<Tool>(editUnit ? 'draw' : 'choose');   // from Units → "Put on 3D map": straight to drawing
+  const [marks, setMarks] = useState<Marks>({});   // pieces the editor's steps hold, tinted on the model
   const [unitId, setUnitId] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [drawFloor, setDrawFloor] = useState('');
@@ -77,14 +78,13 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     fetch(su, { method: 'HEAD' }).then((r) => { if (r.ok) setSiteUrl(`${su}?v=${model.data?.version ?? 0}`); }).catch(() => {});
   }, [model.data?.url]);
   const [snap, setSnap] = useState(0.5);                       // corners snap to this many metres (0 = off)
-  const [drawHow, setDrawHow] = useState<DrawHow>('corners');  // click corners, or one corner + typed width × depth
+  const [drawHow, setDrawHow] = useState<DrawHow>('rect');   // rectangle (2 clicks), corners, pencil, or exact size
   const [size, setSize] = useState({ w: 3, d: 4 });
   useEffect(() => { if (map.data) setMapData(map.data); }, [map.data]);
   useEffect(() => { // preselect the unit sent from the Units page
     if (editUnit && units.data && !unitId) { const u = units.data.find((x) => x.unitNumber === editUnit); if (u) setUnitId(u.id); }
   }, [units.data, editUnit]);
-  const drawing = editing && tool !== 'link' && tool !== 'erase';
-  const erasing = editing && tool === 'erase';
+  const drawing = editing && tool === 'draw';
   const pencilHeld = useRef(false);
   useEffect(() => {
     if (focusFloor === undefined) return;
@@ -101,7 +101,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     setErr(null);
     const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
     const pt: [number, number] = [Number(sn(p.x).toFixed(2)), Number(sn(p.z).toFixed(2))];
-    if (tool === 'rect') { // first corner, then the opposite corner → rectangle
+    if (drawHow === 'rect') { // first corner, then the opposite corner → rectangle
       setDraft((d) => {
         if (d && d.floorKey === p.floorKey && d.points.length === 1) {
           const [x1, z1] = d.points[0];
@@ -144,13 +144,8 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     window.addEventListener('pointerup', up);
     return () => window.removeEventListener('pointerup', up);
   }, []);
-  function handlePick(p: Pick | null) {
-    if (erasing && p?.kind === 'unit' && p.shapeId) {   // eraser tool: click a drawn shape to delete it
-      buildingApi(`/map/shapes/${p.shapeId}`, { method: 'DELETE' }).then(() => { map.reload(); statusMap.reload(); setPick(null); }).catch((e: Error) => setErr(e.message));
-      return;
-    }
-    setPick(p);
-  }
+  // the editor reads every click from pick (merge: the shops, remove: the target); nothing is changed by a click alone
+  const handlePick = (p: Pick | null) => setPick(p);
   useEffect(() => { if (drawing && drawFloor) { setCutaway(drawFloor); setHideShellPref(true); } }, [drawing, drawFloor]);
 
   useEffect(() => { // live-ish status: refresh every 60 s
@@ -182,7 +177,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
         <label className="check"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> Numbers</label>
         {siteUrl && <label className="check"><input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Site</label>}
         {siteUrl && showSite && <span className="muted" style={{ fontSize: 11 }}>Map © OpenStreetMap contributors (ODbL)</span>}
-        {canEdit && <button className={editing ? 'active' : 'secondary'} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); }}>
+        {canEdit && <button className={editing ? 'active' : 'secondary'} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); setTool('choose'); }}>
           {editing ? 'Done editing' : 'Edit 3D map'}</button>}
         {(geometrySource === 'rough' || model.data?.geometrySource === 'rough') && (
           <span className="badge approx" title="Built from a photo and rough sizes, not from measured plans. Unit positions and sizes are indicative only.">
@@ -205,10 +200,11 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                   <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
                     look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
                     labels={showLabels} floorNames={Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name]))}
-                    onFloorPoint={drawing && tool !== 'pencil' ? addPoint : undefined}
-                    onFloorPointerDown={drawing && tool === 'pencil' ? pencilDown : undefined}
-                    onFloorPointerMove={drawing && tool === 'pencil' ? pencilMove : undefined}
-                    onFloorPointerUp={drawing && tool === 'pencil' ? pencilUp : undefined}
+                    onFloorPoint={drawing && drawHow !== 'pencil' ? addPoint : undefined}
+                    onFloorPointerDown={drawing && drawHow === 'pencil' ? pencilDown : undefined}
+                    onFloorPointerMove={drawing && drawHow === 'pencil' ? pencilMove : undefined}
+                    onFloorPointerUp={drawing && drawHow === 'pencil' ? pencilUp : undefined}
+                    marks={editing ? marks : undefined}
                     onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
                 </Bounds>
               </Suspense>
@@ -240,7 +236,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
         </div>
         <aside className="panel">
           {editing && mapData && units.data ? (
-            <MapEditor units={units.data} map={mapData} modelUnits={modelUnits} pick={pick} tool={tool} setTool={setTool}
+            <MapEditor units={units.data} map={mapData} modelUnits={modelUnits} pick={pick} setPick={setPick} tool={tool} setTool={setTool} onMarks={setMarks}
               unitId={unitId} setUnitId={setUnitId} draft={draft} setDraft={setDraft} drawFloor={drawFloor} setDrawFloor={setDrawFloor}
               snap={snap} setSnap={setSnap} drawHow={drawHow} setDrawHow={setDrawHow} size={size} setSize={setSize}
               floors={floors.data ?? []} onChanged={(m) => { setMapData(m); statusMap.reload(); }} />

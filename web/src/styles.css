@@ -293,6 +293,40 @@ tr.group.act td { color: #b3261e; } tr.group.ok td { color: var(--primary); }
 .map-editor .shape-row { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
 .map-editor .shape-row .row button { padding: 4px 8px; }
 .map-editor ul.plain { padding-left: 18px; margin: 6px 0; }
+/* map editor: three jobs as cards, then numbered steps (the current one marked), chips for what the steps hold */
+.map-editor .me-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.map-editor .me-head .link { align-self: flex-start; padding: 0; font-size: 12px; }
+.map-editor .tasks { display: grid; gap: 8px; margin: 10px 0; }
+.map-editor .task { display: flex; gap: 12px; align-items: flex-start; text-align: left; width: 100%; padding: 12px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: none;
+  transition: border-color .15s, box-shadow .15s, transform .15s; }
+.map-editor .task:hover { border-color: var(--primary-line); box-shadow: var(--shadow); transform: translateY(-1px); }
+.map-editor .task .ico { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px;
+  background: var(--primary-soft); color: var(--primary-strong); }
+.map-editor .task b { display: block; font-size: 14px; }
+.map-editor .task small { display: block; color: var(--muted); font-weight: 400; margin-top: 2px; line-height: 1.35; }
+.map-editor ol.steps { list-style: none; counter-reset: st; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.map-editor ol.steps > li { counter-increment: st; position: relative; padding: 8px 10px 8px 40px; border: 1px solid var(--line-soft);
+  border-radius: 10px; display: flex; flex-direction: column; gap: 6px; opacity: .55; }
+.map-editor ol.steps > li::before { content: counter(st); position: absolute; left: 10px; top: 8px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--surface-2); color: var(--muted); }
+.map-editor ol.steps > li.now { opacity: 1; border-color: var(--primary-line); background: var(--primary-soft); }
+.map-editor ol.steps > li.now::before { background: var(--primary); color: var(--primary-ink); }
+.map-editor ol.steps > li.done { opacity: 1; }
+.map-editor ol.steps > li.done::before { content: "✓"; background: var(--ok); color: #fff; }
+.map-editor ol.steps small { color: var(--muted); }
+.map-editor .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.map-editor .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; }
+.map-editor .chip button { background: transparent; border: 0; color: inherit; padding: 0 5px; font-size: 14px; line-height: 1; box-shadow: none; min-height: 0; }
+.map-editor .chip.keep { background: #2563eb; } .map-editor .chip.join { background: #d97706; } .map-editor .chip.remove { background: #dc2626; }
+.map-editor .seg.how { margin: 2px 0; flex-wrap: wrap; }
+.map-editor .field.inline { flex-direction: row; align-items: center; gap: 8px; }
+.map-editor .undo-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 6px 8px 6px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 12px; }
+.map-editor .keys { font-size: 11px; margin-top: 8px; }
+.map-editor kbd { font: 600 10px/1 var(--font); padding: 2px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); }
+.map-editor .me-list { margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) { .map-editor .task, .map-editor .task:hover { transition: none; transform: none; } }
 .warn-line { background: #fff6e0; border: 1px solid #f0d58a; color: #6b4b00; border-radius: 8px; padding: 6px 10px; }
 .ok-line { background: #e8f6ee; border: 1px solid #a9dcbc; color: #1d5c37; border-radius: 8px; padding: 6px 10px; }
 .notice { background: #eef4ff; border: 1px solid #c9d8f5; border-radius: 10px; padding: 10px 12px; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }

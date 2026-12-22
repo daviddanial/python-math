@@ -26,6 +26,8 @@ export const LOOKS: { id: Look; label: string; bg: string }[] = [
   { id: 'soft', label: 'Soft', bg: '#eef1f6' }, { id: 'sharp', label: 'Sharp outlines', bg: '#e7ebf1' }, { id: 'blueprint', label: 'Blueprint', bg: '#0e1a33' },
 ];
 const NAVY = '#1b2c52';
+/** Map editor tints: blue keeps its number, amber joins it, red goes off the map. */
+const MARK = { keep: '#2563eb', join: '#f59e0b', remove: '#dc2626' } as const;
 /** The colour a status shows in a look: soft = lighter, blueprint = only the statuses that need attention are coloured. */
 export function lookColor(hex: string, look: Look, status?: string) {
   if (look === 'soft') return '#' + new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), 0.3).getHexString();
@@ -122,14 +124,14 @@ export function shapeGeometry(points: [number, number][], height: number) {
   return g;
 }
 
-function ShapeMesh({ s, color, selected, look }: { s: MapShape; color: string; selected: boolean; look: Look }) {
+function ShapeMesh({ s, color, selected, look, mark }: { s: MapShape; color: string; selected: boolean; look: Look; mark?: keyof typeof MARK }) {
   const geo = useMemo(() => shapeGeometry(s.points, s.height), [s.points, s.height]);
   const edges = useMemo(() => new THREE.EdgesGeometry(geo, 25), [geo]);
   useEffect(() => () => { geo.dispose(); edges.dispose(); }, [geo, edges]);
   return (
     <group position={[0, s.baseY + 0.005, 0]}>
       <mesh geometry={geo} userData={{ kind: 'unit', unit_number: s.unitNumber, floor_key: s.floorKey, shape_id: s.id }}>
-        <meshStandardMaterial color={color} emissive={selected ? '#ffffff' : '#000000'} emissiveIntensity={selected ? 0.35 : 0}
+        <meshStandardMaterial color={mark ? MARK[mark] : color} emissive={mark ? MARK[mark] : selected ? '#ffffff' : '#000000'} emissiveIntensity={mark || selected ? 0.35 : 0}
           transparent={s.kind === 'area'} opacity={s.kind === 'area' ? 0.75 : 1} />
       </mesh>
       {look !== 'soft' && <lineSegments geometry={edges} raycast={() => null}>
@@ -161,7 +163,7 @@ function DraftMesh({ d, overlayY }: { d: Draft; overlayY: number }) {
 
 export function Building({ url, status, selected, cutawayAbove, hideShell, onPick, onInfo, palette = STATUS_COLORS,
   links = [], shapes = [], draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null,
-  labels = false, floorNames = {} }: {
+  labels = false, floorNames = {}, marks }: {
   look?: Look;
   planFloor?: string | null;     // drawing: look straight down on this floor, with a 1 m grid
   links?: MapLink[];             // model piece → another unit (merged) or hidden
@@ -172,6 +174,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   onFloorPointerMove?: (p: FloorPoint) => void;  // pencil tool: drag across the floor
   onFloorPointerUp?: () => void;
   labels?: boolean;              // red unit numbers (+ floor names) shown on the 3D model
+  marks?: Record<string, 'keep' | 'join' | 'remove'>; // map editor: pieces tinted (key = model piece or "shape:<id>")
   floorNames?: Record<string, string>;
   palette?: Record<string, string>; // colours per status (the visitor page uses free = green, everything else grey)
   url: string;
@@ -341,7 +344,9 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       const unit = shownAs(modelUnit);
       index.unitMeshes.get(modelUnit)?.forEach((m) => { m.visible = unit !== null; });
       if (unit === null) return;
+      const mk = marks?.[modelUnit];
       mats.forEach((m) => {
+      if (mk) { m.color.set(MARK[mk]); m.emissive.set(MARK[mk]); m.emissiveIntensity = 0.35; return; }   // the editor's steps
       m.color.set(lookColor(palette[status[unit] ?? 'unknown'] ?? palette.unknown ?? '#cccccc', look, status[unit] ?? 'unknown'));
       const isSel = selected?.kind === 'unit' && selected.unitNumber === unit;
       const onSelFloor = selected?.kind === 'floor' && index.unitFloor.get(unit) === selected.floorKey;
@@ -349,7 +354,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       m.emissiveIntensity = isSel ? 0.35 : onSelFloor ? 0.15 : 0;
       });
     });
-  }, [index, status, selected, palette, linkOf, look]);
+  }, [index, status, selected, palette, linkOf, look, marks]);
 
   useEffect(() => {
     for (const o of index.outlines) {
@@ -403,8 +408,10 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       return s;
     };
     const box = new THREE.Box3();
-    index.unitMeshes.forEach((meshes, unit) => {
-      const fk = index.unitFloor.get(unit); const fo = fk ? index.floorObjs.get(fk) : null;
+    index.unitMeshes.forEach((meshes, piece) => {
+      const unit = shownAs(piece);   // merged: the unit it is part of; hidden: no label
+      if (unit === null) return;
+      const fk = index.unitFloor.get(piece); const fo = fk ? index.floorObjs.get(fk) : null;
       if (!fo) return;
       fo.updateWorldMatrix(true, false);
       box.makeEmpty(); meshes.forEach((m) => box.expandByObject(m));
@@ -423,7 +430,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       fo.add(s); made.push(s);
     });
     return () => { made.forEach((s) => { s.parent?.remove(s); s.material.map?.dispose(); s.material.dispose(); }); };
-  }, [index, labels, JSON.stringify(floorNames)]);
+  }, [index, labels, JSON.stringify(floorNames), linkOf]);
 
   return (
     <>
@@ -455,7 +462,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
         const f = index.floorObjs.get(s.floorKey);
         return f ? <Fragment key={s.id}>{createPortal(<ShapeMesh s={s} look={look}
           color={lookColor(palette[status[s.unitNumber] ?? 'unknown'] ?? palette.unknown ?? '#cccccc', look, status[s.unitNumber] ?? 'unknown')}
-          selected={selected?.kind === 'unit' && selected.unitNumber === s.unitNumber} />, f)}</Fragment> : null;
+          selected={selected?.kind === 'unit' && selected.unitNumber === s.unitNumber} mark={marks?.[`shape:${s.id}`]} />, f)}</Fragment> : null;
       })}
       {draft && index.floorObjs.get(draft.floorKey) && createPortal(<DraftMesh d={draft} overlayY={planFloor ? (index.floorBox.get(draft.floorKey)?.max.y ?? 0) + 0.06 : 0} />, index.floorObjs.get(draft.floorKey)!)}
       {grid && planFloor && index.floorObjs.get(planFloor) && createPortal(<primitive object={grid} />, index.floorObjs.get(planFloor)!)}
