@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DESTABET design picker</title>
+<meta name="claude:search" content="A design picker for a mall property-management app: ten screens (phone tables, admin dashboard, login photos, free-shops page, late-payer flags, parking checkout, 3D look, phone menu, drawing units in 3D, SMS reminders), each with four small live mock-ups to choose from. Pick one per section, add notes, then copy the picks as text. Like a design review or option board.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10141c);--ink:light-dark(#1d2330,#e8ecf3);--mut:light-dark(#5b6472,#9aa4b4);--line:light-dark(#dfe4ec,#2a3140);--card:light-dark(#f4f6fa,#171c26);--blue:#2f5fb3;--blue2:light-dark(#2f5fb3,#7fa6ee);--red:#c62828;--green:#22a35a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Ethiopic",sans-serif;overflow-x:clip;padding-bottom:96px}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{background:#1d2330;color:#fff;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:center}
+header h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 12px;font-weight:800}
+header p{margin:0 0 10px;color:#cdd5e3;max-width:62ch}
+header .hero{display:flex;gap:14px;justify-content:center;align-items:flex-end}
+@media(max-width:760px){header.band{grid-template-columns:minmax(0,1fr)}header .hero{display:none}}
+nav.scroll{display:flex;gap:8px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:5}
+nav.scroll a{flex:none;color:var(--blue2);text-decoration:none;padding:8px 12px;border-radius:20px;border:1px solid var(--line);font-size:14px;min-height:40px;display:flex;align-items:center;gap:6px}
+nav.scroll a.done{background:var(--blue);color:#fff;border-color:var(--blue)}
+section{border-bottom:1px solid var(--line)}
+section h2{font-size:clamp(24px,3.4vw,34px);line-height:1.1;margin:0 0 6px}
+section>.wrap>p.q{margin:0 0 18px;color:var(--mut);max-width:75ch}
+.opts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@media(max-width:1100px){.opts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.opts{grid-template-columns:minmax(0,1fr)}}
+.opt{display:flex;flex-direction:column;border:2px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden;cursor:pointer}
+.opt:has(input:checked){border-color:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 25%,transparent)}
+.opt .pv{display:flex;justify-content:center;align-items:center;padding:14px;background:light-dark(#e9edf3,#0c1017);min-height:250px}
+.opt .tx{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
+.opt .tx b{font-size:17px}
+.opt .tx span{color:var(--mut);font-size:15px}
+.opt .pick{display:flex;align-items:center;gap:10px;margin-top:auto;padding-top:6px;font-weight:600;min-height:44px}
+.opt input{width:22px;height:22px;accent-color:var(--blue)}
+.opt .tx .tag{color:#fff;font-size:13px}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:1px 8px;border-radius:10px;background:var(--blue);color:#fff;margin-left:6px;vertical-align:2px}
+.zoom{font:inherit;font-size:14px;color:var(--blue2);background:none;border:0;padding:0;text-decoration:underline;cursor:pointer;align-self:flex-start;min-height:32px}
+.extra{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px;margin-top:16px;align-items:start}
+@media(max-width:760px){.extra{grid-template-columns:minmax(0,1fr)}}
+.extra fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0}
+.extra legend{font-weight:700;padding:0 4px}
+.extra label.r{display:flex;align-items:center;gap:8px;min-height:40px}
+.extra label.r input{width:20px;height:20px;accent-color:var(--blue)}
+textarea{width:100%;min-height:88px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+textarea:focus-visible,input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--blue2);outline-offset:2px}
+.foot{position:fixed;left:0;right:0;bottom:0;z-index:9;background:#1d2330;color:#fff;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px max(5vw,16px) max(12px,env(safe-area-inset-bottom))}
+.foot .n{font-size:15px;color:#cdd5e3}
+.foot .n b{color:#fff;font-size:20px}
+.bt{font:inherit;font-weight:700;border:0;border-radius:10px;padding:0 18px;min-height:46px;background:var(--blue);color:#fff;cursor:pointer}
+.bt.sec{background:#3a4356}
+.foot .r{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:480px){.foot{padding-top:8px;padding-bottom:max(8px,env(safe-area-inset-bottom))}.foot .n{font-size:14px}.bt{padding:0 12px;min-height:44px}#reset{display:none}}
+#out{display:none;margin-top:12px}
+#out.on{display:block}
+.note{font-size:14px;color:var(--mut)}
+dialog{border:0;border-radius:16px;padding:0;max-width:min(96vw,900px);background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(10,14,22,.6)}
+dialog .dh{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);gap:12px}
+dialog .db{padding:18px;display:flex;justify-content:center;overflow:auto;background:light-dark(#e9edf3,#0c1017)}
+dialog .db>*{zoom:1.9}
+@media(max-width:600px){dialog .db>*{zoom:1.35}}
+
+/* ---------- mock-ups (pictures of the app, drawn with HTML) ---------- */
+.ph{width:182px;aspect-ratio:9/17;border:6px solid #1d2330;border-radius:20px;background:#f3f5f9;overflow:hidden;position:relative;color:#1d2330;font:10px/1.3 system-ui,sans-serif;text-align:left}
+.dk{width:100%;max-width:300px;aspect-ratio:16/10.5;border:5px solid #1d2330;border-radius:10px;background:#f3f5f9;overflow:hidden;position:relative;color:#1d2330;font:9px/1.3 system-ui,sans-serif;text-align:left}
+.ph *,.dk *{box-sizing:border-box}
+.mb{height:24px;background:#fff;border-bottom:1px solid #e3e7ee;display:flex;align-items:center;gap:6px;padding:0 8px;font-weight:800;white-space:nowrap;overflow:hidden}
+.mb i{font-style:normal;font-weight:500;color:#2f5fb3}
+.mb i.on{background:#1d2330;color:#fff;border-radius:5px;padding:1px 5px}
+.c{background:#fff;border:1px solid #e3e7ee;border-radius:8px;padding:6px;margin:6px}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}
+.l{color:#6b7280;font-size:7px;text-transform:uppercase}
+.b{background:#2f5fb3;color:#fff;border-radius:4px;padding:3px 0;text-align:center;font-weight:600}
+.b.g{background:#22a35a}.b.o{background:#fff;color:#2f5fb3;border:1px solid #c9d3e6}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px}
+.fl{display:inline-block;background:#fde4e4;color:#b3261e;border-radius:8px;padding:0 5px;font-weight:700;font-size:8px}
+.fl.a{background:#fff1d6;color:#8a5a00}
+.k{background:#fff;border:1px solid #e3e7ee;border-radius:6px;padding:4px 5px}
+.k b{display:block;font-size:12px}
+.gr{color:#22a35a}.rd{color:#c62828}
+.mu{color:#6b7280}
+.ed{border-left:4px solid #c62828}.ed.a{border-left-color:#e0a106}.ed.ok{border-left-color:#2f5fb3}
+.chip{display:inline-block;border-radius:8px;padding:0 5px;font-size:8px;background:#e7ecf6;color:#2f5fb3}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:12px 12px 0 0;box-shadow:0 -4px 14px rgba(0,0,0,.15);padding:6px}
+.grab{width:28px;height:3px;border-radius:2px;background:#c3cad5;margin:0 auto 5px}
+.dots{position:absolute;top:6px;right:8px;display:flex;gap:3px}.dots i{width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.55)}.dots i:first-child{background:#fff}
+.in{height:14px;border:1px solid #c9d3e6;border-radius:4px;background:#fff;margin:3px 0 5px}
+</style>
+</head>
+<body>
+<header class="band">
+  <div>
+    <h1>Pick your DESTABET design</h1>
+    <p>Ten parts of the app, four ways each. <b>A</b> is what is built and running now. B, C and D are other ways it could look. Tick one per section, add a note if you want something changed, then press <b>Copy my picks</b> and paste the text into the chat.</p>
+    <p class="note" style="color:#aab4c6">All names, numbers and photos in the previews are made up.</p>
+  </div>
+  <div class="hero" id="hero" aria-hidden="true"></div>
+</header>
+<nav class="scroll" id="toc" aria-label="Sections"></nav>
+<main id="secs"></main>
+
+<div class="band"><div class="wrap">
+  <h2 style="margin:0 0 6px">Anything else?</h2>
+  <p class="note" style="margin:0 0 10px">Colours, words, something missing, something you don't like.</p>
+  <textarea id="n-general" aria-label="General notes"></textarea>
+  <div id="out"><p class="note">Copying was blocked here — select the text below and copy it yourself:</p><textarea id="outtext" readonly style="min-height:220px"></textarea></div>
+</div></div>
+
+<div class="foot">
+  <div class="n"><b id="cnt">0</b> of <span id="tot">10</span> picked</div>
+  <div class="r"><button class="bt sec" id="reset" type="button">Reset to A</button><button class="bt" id="copy" type="button">Copy my picks</button></div>
+</div>
+
+<dialog id="dlg" aria-labelledby="dlgt"><div class="dh"><b id="dlgt"></b><button class="bt sec" id="dlgx" type="button">Close</button></div><div class="db" id="dlgb"></div></dialog>
+
+<script>
+{
+// ---------- small drawing helpers (all inline SVG; no outside files) ----------
+const C = { free: '#22a35a', occ: '#3f6fd1', soon: '#e0a106', late: '#c62828', exp: '#7b47c9', grey: '#9aa3b0' };
+const pal = [C.occ, C.soon, C.late, C.free, C.occ, C.exp, C.occ, C.late, C.free];
+function bldg(o = {}) {
+  const fl = o.floors || 4, per = [3, 2, 2, 3, 2, 3], W = 150, H = 18, x0 = 22, base = 118;
+  const col = o.colors || ((f, u) => pal[(f * 3 + u) % pal.length]);
+  const stroke = o.outline ? `stroke="${o.outline}" stroke-width="${o.ow || 0.9}"` : 'stroke="none"';
+  let s = '';
+  for (let f = 0; f < fl; f++) {
+    const y = base - (f + 1) * H, n = per[f % per.length], w = W / n;
+    for (let u = 0; u < n; u++) {
+      const c = col(f, u);
+      s += `<rect x="${x0 + u * w}" y="${y}" width="${w}" height="${H - 2}" fill="${c}" ${stroke}/>`;
+      if (o.glass) s += `<rect x="${x0 + u * w + 3}" y="${y + 3}" width="${w - 6}" height="${H - 9}" fill="#ffffff" opacity=".22"/>`;
+    }
+    s += `<polygon points="${x0 + W},${y} ${x0 + W + 16},${y - 9} ${x0 + W + 16},${y + H - 11} ${x0 + W},${y + H - 2}" fill="${col(f, n - 1)}" ${stroke} style="filter:brightness(.72)"/>`;
+    s += `<rect x="${x0 - 1}" y="${y + H - 2}" width="${W + 2}" height="2" fill="${o.slab || '#8a93a3'}"/>`;
+  }
+  const top = base - fl * H;
+  s += `<polygon points="${x0},${top} ${x0 + 16},${top - 9} ${x0 + W + 16},${top - 9} ${x0 + W},${top}" fill="${o.roof || '#c4cad3'}" ${stroke}/>`;
+  if (o.tower) for (let t = 0; t < 3; t++) { const y = top - (t + 1) * 14 - 6; s += `<rect x="${x0 + 8}" y="${y}" width="52" height="12" fill="${o.tcol || '#b8c0cc'}" ${stroke}/>`; }
+  return `<svg viewBox="0 0 200 ${o.h || 130}" width="100%" style="display:block;background:${o.bg || 'transparent'}" aria-hidden="true">${o.defs || ''}${s}</svg>`;
+}
+function photo(a, b, k = 0) {
+  const id = 'g' + Math.random().toString(36).slice(2, 7);
+  let win = '';
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 11; c++) win += `<rect x="${14 + c * 16}" y="${70 + r * 14}" width="11" height="9" fill="#5d86a8"/>`;
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) win += `<rect x="${18 + c * 13}" y="${22 + r * 9}" width="9" height="6" fill="#5d86a8"/>`;
+  return `<svg viewBox="0 0 200 140" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" style="display:block" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="200" height="140" fill="url(#${id})"/><rect x="12" y="16" width="60" height="50" fill="#cfc6b4"/><rect x="8" y="64" width="186" height="64" fill="#ddd3bf"/>${win}<rect y="124" width="200" height="16" fill="#4a4a4e"/>${k ? '<circle cx="170" cy="28" r="9" fill="#ffe9a8"/>' : ''}</svg>`;
+}
+const P1 = () => photo('#7fb2e5', '#cfe3f5', 1), P2 = () => photo('#f3a66a', '#f9d9b5'), P3 = () => photo('#30406e', '#6d7fa9');
+const names = [['Hana Tesfaye', '0911 234 567', '012', 'Ground'], ['Dawit Alemu', '0912 345 678', '105', 'Floor 1'], ['Selam Girma', '0913 456 789', '208', 'Floor 2']];
+const nav = (on) => `<div class="mb">Desta bet ${['Dashboard', 'Tenants', 'Units'].map(x => `<i class="${x === on ? 'on' : ''}">${x}</i>`).join('')}</div>`;
+
+// ---------- the eight sections ----------
+const S = [
+ { id: 'tables', t: 'Phone tables', q: 'How the Tenants, Units, Floors and Punishments lists look on a phone (your screenshots showed the wide table sliding sideways).',
+   o: [
+   ['Cards, one under another', 'Each row becomes a card: label above each value, Rent and Bill buttons at the bottom. Scroll down.', () => `<div class="ph">${nav('Tenants')}${names.slice(0, 2).map((n, i) => `<div class="c"><b>${n[0]}</b> ${i ? '' : '<span class="fl">⚑ Late 11 d</span>'}<div class="kv" style="margin-top:3px"><div><div class="l">Phone</div><u style="color:#2f5fb3">${n[1]}</u></div><div><div class="l">Rent</div>ETB 25,000</div><div><div class="l">Unit</div>${n[2]}</div><div><div class="l">Floor</div>${n[3]}</div><div><div class="l">Rent due</div>${i ? '19 days left' : '<span class="rd">11 days late</span>'}</div><div><div class="l">Contract</div>163 days</div></div><div class="row2"><div class="b">Rent</div><div class="b">Bill</div></div></div>`).join('')}</div>`],
+   ['Short rows, tap to open', 'One line per tenant with the key fact. Tap a row to open everything else and the buttons.', () => `<div class="ph">${nav('Tenants')}<div class="c" style="padding:0">${names.concat([['Abel Kassa', '', '301', ''], ['Meron Haile', '', '007', '']]).map((n, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px;border-bottom:1px solid #eef1f5;${i === 1 ? 'background:#f2f6fd' : ''}"><div><b>${n[0]}</b><div class="mu">Unit ${n[2]}</div></div>${i === 0 ? '<span class="fl">11 d late</span>' : i === 3 ? '<span class="fl a">Paid late 2×</span>' : '<span class="mu">in 19 d ›</span>'}</div>${i === 1 ? '<div style="padding:4px 6px 6px;background:#f2f6fd"><div class="kv"><div><div class="l">Rent</div>ETB 18,500</div><div><div class="l">Phone</div>0912 345 678</div></div><div class="row2"><div class="b">Rent</div><div class="b">Bill</div></div></div>' : ''}`).join('')}</div></div>`],
+   ['Swipe cards sideways', 'One big card per tenant filling the screen; swipe left/right to the next, like photos.', () => `<div class="ph">${nav('Tenants')}<div style="display:flex;gap:6px;padding:8px 0 0 8px;overflow:hidden"><div class="c" style="margin:0;flex:0 0 140px;min-height:205px"><b style="font-size:12px">${names[0][0]}</b><br><span class="fl">⚑ Late 11 d</span><div style="margin:8px 0;font-size:16px;font-weight:800">ETB 25,000</div><div class="kv"><div><div class="l">Unit</div>012</div><div><div class="l">Floor</div>Ground</div><div><div class="l">Phone</div>0911 234 567</div><div><div class="l">Contract</div>163 d</div></div><div class="b" style="margin-top:10px">Collect rent</div><div class="b o" style="margin-top:4px">Bill</div></div><div class="c" style="margin:0;flex:0 0 140px;opacity:.6"><b>${names[1][0]}</b></div></div><div style="text-align:center;margin-top:6px;color:#9aa3b0">● ○ ○ ○ ○ &nbsp;1 / 13</div></div>`],
+   ['Grouped: late payers first', 'Cards split into "Needs action" (late, due soon) at the top and "All good" below, with a coloured edge.', () => `<div class="ph">${nav('Tenants')}<div style="padding:5px 8px 0;font-weight:800;color:#c62828">Needs action · 2</div>${[['ed', names[0][0], '11 days late'], ['ed a', 'Meron Haile', 'due in 3 days']].map(x => `<div class="c ${x[0]}"><b>${x[1]}</b><div class="mu">${x[2]} · ETB 25,000</div><div class="row2"><div class="b">Rent</div><div class="b o">Call</div></div></div>`).join('')}<div style="padding:5px 8px 0;font-weight:800;color:#2f5fb3">All good · 11</div>${[names[1], names[2]].map(n => `<div class="c ed ok"><b>${n[0]}</b><div class="mu">Unit ${n[2]} · due in 19 d</div></div>`).join('')}</div>`]],
+   sub: ['Buttons on each card', ['Rent + Bill (as now)', 'One "Collect" button that asks which']] },
+
+ { id: 'dash', t: 'Admin dashboard', q: 'The first page after login. Today: number tiles on top, the 3D building in the middle, late payers on the right.',
+   o: [
+   ['Tiles + 3D + late list', 'Six number tiles, the 3D building, and a "Late payers" list beside it.', () => `<div class="dk">${nav('Dashboard')}<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:3px;padding:4px">${['13/15', '2', '⚑ 3', '⚑ 1', '891k', '41/120'].map((v, i) => `<div class="k"><b class="${i === 1 ? 'gr' : i === 2 ? 'rd' : ''}">${v}</b></div>`).join('')}</div><div style="display:grid;grid-template-columns:2fr 1fr;gap:4px;padding:0 4px"><div style="background:#e7ebf1;border-radius:5px">${bldg({ outline: '#1d2330' })}</div><div class="k"><b style="font-size:9px">⚑ Late payers</b>${['Hana T.', 'Abel K.', 'Meron H.'].map(n => `<div style="display:flex;justify-content:space-between;margin-top:3px">${n}<span class="fl">${(n.length % 9) + 3} d</span></div>`).join('')}</div></div></div>`],
+   ['3D big, numbers on top of it', 'The building fills the screen; the key numbers float as chips over it. Most visual.', () => `<div class="dk" style="background:#dfe5ee">${nav('Dashboard')}<div style="position:absolute;inset:24px 0 0">${bldg({ outline: '#1d2330', h: 120 })}</div><div style="position:absolute;top:30px;left:6px;display:flex;flex-wrap:wrap;gap:3px;width:60%">${['13/15 rented', '2 free', '⚑ 3 late', '891k ETB'].map((v, i) => `<span class="k" style="padding:2px 5px;font-weight:700;${i === 2 ? 'color:#c62828' : ''}">${v}</span>`).join('')}</div></div>`],
+   ['Floors list + 3D', 'Left: each floor with a bar of rented / free / late. Click a floor to cut the 3D to it.', () => `<div class="dk">${nav('Dashboard')}<div style="display:grid;grid-template-columns:1fr 1.3fr;gap:4px;padding:4px">${'<div class="k">' + ['Floor 4', 'Floor 3', 'Floor 2', 'Floor 1', 'Ground'].map((f, i) => `<div style="margin:3px 0"><div style="display:flex;justify-content:space-between"><b style="font-size:8px">${f}</b><span class="mu">${[3, 2, 2, 3, 3][i]} units</span></div><div style="display:flex;height:5px;border-radius:3px;overflow:hidden"><i style="flex:${[2, 1, 2, 2, 1][i]};background:#3f6fd1"></i><i style="flex:${[0, 1, 0, 1, 1][i]};background:#c62828"></i><i style="flex:${[1, 0, 0, 0, 1][i]};background:#22a35a"></i></div></div>`).join('') + '</div>'}<div style="background:#e7ebf1;border-radius:5px;display:flex;align-items:center">${bldg({ outline: '#1d2330' })}</div></div></div>`],
+   ['Numbers first, 3D on a button', 'Tiles, late payers and parking first; the 3D opens with a button. Fastest on cheap phones and slow internet.', () => `<div class="dk">${nav('Dashboard')}<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px">${[['13 / 15', 'units rented'], ['⚑ 3', 'late now'], ['891,433', 'ETB this month'], ['2', 'free units'], ['⚑ 1', 'paid late 2×'], ['41 / 120', 'cars parked']].map((k, i) => `<div class="k"><b class="${i === 1 ? 'rd' : i === 3 ? 'gr' : ''}">${k[0]}</b><span class="mu">${k[1]}</span></div>`).join('')}</div><div style="display:grid;grid-template-columns:1.4fr 1fr;gap:4px;padding:0 4px"><div class="k"><b style="font-size:9px">⚑ Late payers</b><div>Hana T. · 11 d</div><div>Abel K. · 4 d</div></div><div class="b" style="display:flex;align-items:center;justify-content:center;border-radius:6px">Open 3D building</div></div></div>`]],
+   sub: ['First page after login', ['Dashboard', 'Tenants']] },
+
+ { id: 'login', t: 'Login page photos', q: 'The three building photos the admin uploads in Settings. Everyone sees them before logging in, also future tenants.',
+   o: [
+   ['Photos beside the form', 'Computer: photos on the left, sign-in on the right. Phone: photos on top, sign-in card overlapping.', () => `<div class="ph"><div style="height:44%;position:relative">${P1()}<div class="dots"><i></i><i></i><i></i></div><div style="position:absolute;left:0;right:0;bottom:0;padding:16px 8px 14px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.6))"><b style="font-size:13px">Medhanialem Mall</b><div>Front from Bole road</div></div></div><div class="c" style="margin:-10px 8px 0;position:relative;box-shadow:0 4px 12px rgba(0,0,0,.15)"><b style="font-size:11px">Sign in</b><div class="l" style="margin-top:4px">Username</div><div class="in"></div><div class="l">Password</div><div class="in"></div><div class="b">Login</div></div><p class="mu" style="padding:0 8px">Looking for a shop? Scan the QR code at the entrance.</p></div>`],
+   ['Full-screen photo, glass card', 'The photo fills the whole screen; the sign-in box floats in the middle with a frosted look.', () => `<div class="ph"><div style="position:absolute;inset:0">${P2()}</div><div class="dots"><i></i><i></i><i></i></div><div style="position:absolute;left:10px;right:10px;top:34%;background:rgba(255,255,255,.78);border-radius:12px;padding:8px;box-shadow:0 6px 20px rgba(0,0,0,.2)"><b style="font-size:12px">Medhanialem Mall</b><div class="mu">Tower at dusk</div><div class="in" style="margin-top:6px"></div><div class="in"></div><div class="b">Login</div></div></div>`],
+   ['Photo strip with thumbnails', 'A wide photo on top and the three photos as small thumbnails to tap. Form below.', () => `<div class="ph"><div style="height:36%">${P3()}</div><div style="display:flex;gap:4px;padding:5px 8px">${[P1(), P2(), P3()].map((p, i) => `<div style="flex:1;height:30px;border-radius:4px;overflow:hidden;${i === 2 ? 'outline:2px solid #2f5fb3' : ''}">${p}</div>`).join('')}</div><div style="padding:0 8px"><b style="font-size:12px">Medhanialem Mall</b><div class="l" style="margin-top:4px">Username</div><div class="in"></div><div class="l">Password</div><div class="in"></div><div class="b">Login</div></div></div>`],
+   ['Slow zoom + sheet from bottom', 'The photo slowly zooms (calm, like a video); the form slides up from the bottom like a phone app.', () => `<div class="ph"><div style="position:absolute;inset:0;transform:scale(1.15);transform-origin:30% 40%">${P1()}</div><div style="position:absolute;top:10px;left:10px;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.6)"><b style="font-size:14px">Medhanialem Mall</b><div>Shops and offices for rent</div></div><div class="sheet"><div class="grab"></div><b style="font-size:11px">Sign in</b><div class="in" style="margin-top:4px"></div><div class="in"></div><div class="b">Login</div><div class="mu" style="text-align:center;margin-top:4px">Future tenant? Scan the QR code</div></div></div>`]],
+   sub: ['Photo change', ['Every 5 s, fade (as now)', 'Every 8 s, fade', 'Every 5 s, slide sideways']] },
+
+ { id: 'visitor', t: 'Free-shops page (QR code)', q: 'What a future tenant sees after scanning the QR code: only free shops, size, rent and your contact. Never tenant names.',
+   o: [
+   ['Photo, numbers, 3D, list', 'Building photo on top, free-shop counts, the 3D with free shops in green, then the list and a Call button.', () => `<div class="ph"><div class="mb">Medhanialem Mall<span class="mu" style="margin-left:auto;font-weight:500">Shops for rent</span></div><div style="height:58px;margin:5px;border-radius:7px;overflow:hidden">${P1()}</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:0 5px"><div class="k"><b class="gr">7</b>free now</div><div class="k"><b>3</b>on Floor 2</div></div><div style="margin:5px;background:#e7ebf1;border-radius:7px">${bldg({ outline: '#1d2330', colors: (f, u) => (f + u) % 4 ? '#d5dae2' : C.free, h: 120 })}</div><div class="c" style="border-left:3px solid #22a35a"><b>Shop 208</b> · Floor 2 · 42 m²<div>ETB 30,000 / month</div></div></div>`],
+   ['List first, 3D per shop', 'A clean list of free shops with photos of the floor; "See in 3D" opens that one shop highlighted.', () => `<div class="ph"><div class="mb">Free shops · 7</div>${[['208', 'Floor 2', '42', '30,000'], ['305', 'Floor 3', '28', '18,500'], ['011', 'Ground', '60', '52,000']].map(s => `<div class="c"><div style="display:flex;justify-content:space-between"><b style="font-size:11px">Shop ${s[0]}</b><span class="chip">${s[1]}</span></div><div class="mu">${s[2]} m² · ETB ${s[3]} / month</div><div class="row2"><div class="b o">See in 3D</div><div class="b g">Call</div></div></div>`).join('')}</div>`],
+   ['Floor tabs with a plan', 'Tabs for each floor; a simple floor plan with free shops in green. 3D is one tap away.', () => `<div class="ph"><div class="mb">Medhanialem Mall</div><div style="display:flex;gap:3px;padding:5px;overflow:hidden">${['G', '1', '2', '3', '4', '5'].map((f, i) => `<span class="chip" style="${i === 2 ? 'background:#2f5fb3;color:#fff' : ''}">${f}</span>`).join('')}</div><svg viewBox="0 0 160 110" width="100%" aria-hidden="true"><rect x="4" y="4" width="152" height="102" rx="4" fill="#fff" stroke="#c3cad5"/><rect x="8" y="48" width="144" height="14" fill="#eef1f5"/>${[0, 1, 2, 3].map(i => `<rect x="${8 + i * 36}" y="8" width="34" height="38" fill="${i === 1 ? '#22a35a' : '#d5dae2'}" stroke="#fff"/><rect x="${8 + i * 36}" y="64" width="34" height="38" fill="${i === 3 ? '#22a35a' : '#d5dae2'}" stroke="#fff"/>`).join('')}<text x="53" y="30" font-size="9" fill="#fff" font-weight="700">208</text><text x="125" y="86" font-size="9" fill="#fff" font-weight="700">215</text></svg><div class="c"><b>Shop 208</b> · 42 m² · ETB 30,000<div class="b g" style="margin-top:4px">Call the leasing office</div></div></div>`],
+   ['Big 3D, list in a sheet', 'The 3D fills the screen; the free-shops list slides up from the bottom, like a taxi app.', () => `<div class="ph" style="background:#dfe5ee"><div style="padding-top:18px">${bldg({ outline: '#1d2330', colors: (f, u) => (f * 2 + u) % 5 ? '#d5dae2' : C.free, h: 135 })}</div><div class="sheet" style="height:44%"><div class="grab"></div><b style="font-size:11px">7 free shops</b>${[['208', 'Floor 2 · 42 m²'], ['305', 'Floor 3 · 28 m²'], ['011', 'Ground · 60 m²']].map(s => `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #eef1f5"><b>Shop ${s[0]}</b><span class="mu">${s[1]}</span></div>`).join('')}</div></div>`]],
+   sub: ['Rent on this page', ['Show the rent (as now)', 'Hide it: "Call for price"']] },
+
+ { id: 'late', t: 'Late-payer flag', q: 'How late payers are marked in lists, cards, the dashboard and the 3D panel.',
+   o: [
+   ['Red and amber pills', 'Red "⚑ Late 11 d" when rent is overdue now; amber "Paid late 2×" for repeat late payers. Row slightly tinted.', () => `<div class="ph">${nav('Tenants')}<div class="c" style="background:#fff7f7"><b>Hana Tesfaye</b> <span class="fl">⚑ Late 11 d</span><div class="mu">Unit 012 · ETB 25,000</div></div><div class="c" style="background:#fffbf1"><b>Meron Haile</b> <span class="fl a">⚑ Paid late 2×</span><div class="mu">Unit 007 · ETB 12,000</div></div><div class="c"><b>Dawit Alemu</b><div class="mu">Unit 105 · due in 19 d</div></div></div>`],
+   ['Coloured edge only', 'A thick red or amber edge on the left of the card and a plain text line. Calmer.', () => `<div class="ph">${nav('Tenants')}<div class="c ed"><b>Hana Tesfaye</b><div class="rd">11 days late</div></div><div class="c ed a"><b>Meron Haile</b><div style="color:#8a5a00">Paid late 2 times this year</div></div><div class="c ed ok"><b>Dawit Alemu</b><div class="mu">due in 19 days</div></div></div>`],
+   ['Small dot', 'Only a small red or amber dot beside the name; tap it for the details. Most minimal.', () => `<div class="ph">${nav('Tenants')}${[['#c62828', 'Hana Tesfaye'], ['#e0a106', 'Meron Haile'], ['', 'Dawit Alemu']].map(x => `<div class="c"><b>${x[1]}</b> ${x[0] ? `<i style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${x[0]}"></i>` : ''}<div class="mu">Unit 012 · ETB 25,000</div></div>`).join('')}<div class="c" style="background:#1d2330;color:#fff;margin-top:-2px">11 days late · last paid 2 Hamle</div></div>`],
+   ['Gets stronger with time', '1–7 days amber, 8–30 days orange, over 30 days red with a strong band. Shows who to chase first.', () => `<div class="ph">${nav('Tenants')}${[['#fff1d6', '#8a5a00', '4 d late', 'Abel Kassa'], ['#ffe0c2', '#a14a00', '19 d late', 'Hana Tesfaye'], ['#c62828', '#fff', '42 d late', 'Selam Girma']].map(x => `<div class="c"><b>${x[3]}</b> <span class="fl" style="background:${x[0]};color:${x[1]}">⚑ ${x[2]}</span><div class="mu">Unit 012 · ETB 25,000</div></div>`).join('')}</div>`]],
+   sub: ['Count someone as a repeat late payer after', ['2 late payments in 12 months (as now)', '3 late payments in 12 months']] },
+
+ { id: 'parking', t: 'Parking checkout', q: 'What the gate attendant sees when a car leaves. Visitors pay the tariff (cash or telebirr); customers with a pass park free.',
+   o: [
+   ['Exit form', 'A form with the fee worked out, an optional different amount, cash or telebirr, and the transaction ID.', () => `<div class="ph"><div class="mb">Car leaves: AA-3-B12345</div><div class="c"><div class="mu">2 h 30 min · visitor</div><div style="font-size:15px;font-weight:800;margin:3px 0">ETB 40.00</div><div class="l">Fee to charge (optional)</div><div class="in"></div><div class="l">Paid by</div><div class="in" style="padding:1px 4px">telebirr ▾</div><div class="l">Transaction ID</div><div class="in"></div><div class="b">Car left</div></div></div>`],
+   ['Big amount, two buttons', 'The fee in huge numbers and two big buttons: Cash or telebirr. Fewest taps at a busy gate.', () => `<div class="ph" style="background:#1d2330;color:#fff"><div style="padding:14px 10px;text-align:center"><div style="opacity:.7">AA-3-B12345 · 2 h 30 min</div><div style="font-size:30px;font-weight:800;margin:14px 0">40 ETB</div><div class="b" style="padding:9px 0;margin-bottom:6px;background:#22a35a">Paid cash</div><div class="b" style="padding:9px 0;background:#2f5fb3">Paid by telebirr</div><div style="margin-top:12px;opacity:.7">Merchant 123456</div></div></div>`],
+   ['Receipt', 'Looks like a receipt: time in, time out, free minutes, each hour, total. Can be printed.', () => `<div class="ph"><div class="c" style="margin:10px;font-family:ui-monospace,monospace;font-size:9px"><b style="font-family:system-ui">Medhanialem Mall parking</b><div style="border-top:1px dashed #9aa3b0;margin:4px 0"></div>${[['Plate', 'AA-3-B12345'], ['In', '09:10'], ['Out', '11:40'], ['First 15 min', 'free'], ['First hour', '20.00'], ['Extra 2 h', '20.00']].map(r => `<div style="display:flex;justify-content:space-between">${r[0]}<span>${r[1]}</span></div>`).join('')}<div style="border-top:1px dashed #9aa3b0;margin:4px 0"></div><div style="display:flex;justify-content:space-between;font-weight:800">Total<span>ETB 40.00</span></div></div><div class="row2" style="padding:0 10px"><div class="b g">Cash</div><div class="b">telebirr</div></div></div>`],
+   ['Gate mode: search plate', 'A plate search box on top and the cars inside below; tap one, then Pay & exit. For a tablet at the gate.', () => `<div class="ph"><div class="mb">Gate · 41 / 120 inside</div><div class="in" style="margin:6px;height:18px;padding:2px 5px">AA-3-B1▌</div>${[['AA-3-B12345', 'visitor · 2 h 30', '40 ETB'], ['AA-2-A55021', 'customer · pass', 'free'], ['OR-3-C77310', 'visitor · 0 h 12', 'free']].map((c, i) => `<div class="c" style="display:flex;justify-content:space-between;align-items:center;${i === 0 ? 'outline:2px solid #2f5fb3' : ''}"><div><b>${c[0]}</b><div class="mu">${c[1]}</div></div><b>${c[2]}</b></div>`).join('')}<div class="b" style="margin:6px;padding:7px 0">Pay & exit</div></div>`]],
+   sub: ['After payment', ['Show on screen only', 'Print a small receipt']] },
+
+ { id: 'look3d', t: '3D look', q: 'How the building looks in 3D. Today: coloured units with thin dark outlines so the edges look sharp.',
+   o: [
+   ['Sharp outlines', 'Status colours with thin dark edges on every unit and floor. Clear on phones.', () => `<div style="width:100%;max-width:260px;background:#e7ebf1;border-radius:10px">${bldg({ outline: '#1d2330', tower: 1, h: 150 })}</div>`],
+   ['Soft, no outlines', 'Lighter colours, no edge lines, gentle shading. Looks calmer, edges less clear.', () => `<div style="width:100%;max-width:260px;background:#eef1f6;border-radius:10px">${bldg({ colors: (f, u) => ['#9fb7e6', '#f1cf86', '#ec9a9a', '#93d3ad', '#9fb7e6', '#c3a8e6'][(f * 3 + u) % 6], tower: 1, tcol: '#d7dce4', roof: '#dfe3ea', h: 150 })}</div>`],
+   ['Blueprint', 'Dark background, white building; only the status shows in colour. Very sharp, technical.', () => `<div style="width:100%;max-width:260px;background:#0e1a33;border-radius:10px">${bldg({ outline: '#cfe0ff', ow: .7, colors: (f, u) => ((f + u) % 3 ? '#1b2c52' : [C.free, C.late, C.soon][(f + u) % 3 === 0 ? f % 3 : 0]), roof: '#1b2c52', slab: '#cfe0ff', tower: 1, tcol: '#1b2c52', h: 150 })}</div>`],
+   ['Photo facade', 'The real front photo on the outside (Blender, from your own photos); units glow in colour when you look inside.', () => `<div style="width:100%;max-width:260px;background:#dfe5ee;border-radius:10px">${bldg({ outline: '#55606f', ow: .5, glass: 1, colors: (f, u) => ['#c9bfa9', '#b9ae96', '#d2c8b3'][(f + u) % 3], roof: '#a9a08c', tower: 1, tcol: '#bdb39d', h: 150 })}</div>`]],
+   sub: ['Edge lines', ['Thin (as now)', 'Stronger']] },
+
+ { id: 'menu', t: 'Phone menu', q: 'On a phone the top menu slides sideways, so Parking and Settings are hidden off the edge until you swipe it.',
+   o: [
+   ['Sliding top menu', 'All pages in one row at the top; swipe the row to see the rest.', () => `<div class="ph"><div class="mb" style="height:auto;display:block;padding:5px 8px">Desta bet<div style="display:flex;gap:5px;margin-top:4px;white-space:nowrap"><i style="font-style:normal;background:#1d2330;color:#fff;border-radius:5px;padding:1px 5px">Dashboard</i><i style="font-style:normal;color:#2f5fb3">Tenants</i><i style="font-style:normal;color:#2f5fb3">Units</i><i style="font-style:normal;color:#2f5fb3">Floors</i><i style="font-style:normal;color:#2f5fb3;opacity:.5">Puni…</i></div></div><div class="c" style="height:60%"></div></div>`],
+   ['Bottom tab bar', 'Four big buttons at the bottom (Home, Tenants, Parking, More), like most phone apps. Easy with one thumb.', () => `<div class="ph"><div class="mb">Dashboard</div><div class="c" style="height:62%"></div><div style="position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e3e7ee;text-align:center;padding:5px 0 7px">${['Home', 'Tenants', 'Parking', 'More'].map((t, i) => `<div style="color:${i ? '#6b7280' : '#2f5fb3'};font-weight:${i ? 500 : 800}"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="${i * 2 + 2}" fill="none" stroke="currentColor" stroke-width="2"/></svg><br>${t}</div>`).join('')}</div></div>`],
+   ['Menu button (☰)', 'One menu button opens a list of all pages from the side.', () => `<div class="ph"><div class="mb">☰ &nbsp;Dashboard</div><div style="position:absolute;top:24px;bottom:0;left:0;width:70%;background:#fff;box-shadow:4px 0 14px rgba(0,0,0,.18);padding:6px 10px">${['Dashboard', 'Tenants', 'Units', 'Floors', 'Punishments', 'Parking', 'Settings'].map((t, i) => `<div style="padding:5px 0;border-bottom:1px solid #eef1f5;${i ? '' : 'color:#2f5fb3;font-weight:800'}">${t}</div>`).join('')}</div></div>`],
+   ['Home of big buttons', 'After login a home screen of large tiles (one per page) with a number on each. Simple for staff.', () => `<div class="ph"><div class="mb">Desta bet</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px">${[['Tenants', '⚑ 3 late'], ['Units', '2 free'], ['Parking', '41 inside'], ['Floors', '5'], ['Punishments', '1 open'], ['3D building', '']].map((t, i) => `<div class="k" style="height:52px;display:flex;flex-direction:column;justify-content:space-between"><b style="font-size:11px">${t[0]}</b><span class="${i ? 'mu' : 'rd'}">${t[1]}</span></div>`).join('')}</div></div>`]],
+   sub: null },
+
+ { id: 'draw3d', t: 'Drawing units in 3D', q: 'For a closed alley rented as a shop, shelves in a corridor, or merged shops: how staff draw the new outline.',
+   o: [
+   ['Click corners in 3D', 'Pick the floor; click the corners on the 3D floor; set height and size with a slider; save to a unit.', () => `<div class="dk">${nav('Dashboard')}<div style="display:grid;grid-template-columns:1.5fr 1fr;gap:4px;padding:4px"><div style="background:#e7ebf1;border-radius:5px;position:relative">${bldg({ floors: 1, outline: '#1d2330', h: 110 })}<svg viewBox="0 0 200 110" style="position:absolute;inset:0" aria-hidden="true"><polygon points="70,72 120,70 128,86 78,90" fill="#f5b700" fill-opacity=".55" stroke="#d97706"/>${[[70, 72], [120, 70], [128, 86], [78, 90]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="#b45309"/>`).join('')}</svg></div><div class="k"><b>Edit the 3D map</b><div class="mu">Unit 009 · Ground</div><div class="in"></div><div class="mu">Height 3 m · size 100%</div><div class="b" style="margin-top:4px">Save for unit 009</div></div></div></div>`],
+   ['Flat floor plan while drawing', 'The view turns into a flat plan from above with a 1 m grid; corners snap to the grid. More exact, then back to 3D.', () => `<div class="dk">${nav('Dashboard')}<svg viewBox="0 0 300 170" width="100%" aria-hidden="true"><rect width="300" height="170" fill="#f8fafc"/>${Array.from({ length: 30 }, (_, i) => `<line x1="${i * 10}" y1="0" x2="${i * 10}" y2="170" stroke="#e3e7ee"/>`).join('')}${Array.from({ length: 17 }, (_, i) => `<line x1="0" y1="${i * 10}" x2="300" y2="${i * 10}" stroke="#e3e7ee"/>`).join('')}${[[20, 20, 80, 50, '#3f6fd1'], [100, 20, 80, 50, '#e0a106'], [200, 20, 80, 50, '#7b47c9'], [20, 100, 120, 50, '#3f6fd1'], [160, 100, 120, 50, '#c62828']].map(([x, y, w, h, c]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}" opacity=".8"/>`).join('')}<polygon points="20,75 280,75 280,95 20,95" fill="#f5b700" fill-opacity=".6" stroke="#d97706" stroke-width="2"/><text x="120" y="89" font-size="10" font-weight="700" fill="#5b3b00">closed alley → shop 009</text></svg></div>`],
+   ['Rectangles + free shapes', 'Two tools: drag a rectangle (most shops and shelves), or click corners for odd shapes. Shelves can be copied in a row.', () => `<div class="dk">${nav('Dashboard')}<div style="display:flex;gap:4px;padding:4px"><span class="chip" style="background:#2f5fb3;color:#fff">▭ Rectangle</span><span class="chip">⬠ Free shape</span><span class="chip">⧉ Copy ×4</span></div><div style="background:#e7ebf1;margin:0 4px;border-radius:5px;position:relative">${bldg({ floors: 1, outline: '#1d2330', h: 100 })}<svg viewBox="0 0 200 100" style="position:absolute;inset:0" aria-hidden="true">${[0, 1, 2, 3].map(i => `<rect x="${60 + i * 22}" y="70" width="16" height="8" fill="#f5b700" stroke="#d97706"/>`).join('')}</svg></div></div>`],
+   ['Type the sizes', 'Click one corner, then type width × depth in metres (e.g. 4 × 6). For staff who measured with a tape.', () => `<div class="dk">${nav('Dashboard')}<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:4px;padding:4px"><div style="background:#e7ebf1;border-radius:5px;position:relative">${bldg({ floors: 1, outline: '#1d2330', h: 110 })}<svg viewBox="0 0 200 110" style="position:absolute;inset:0" aria-hidden="true"><rect x="70" y="70" width="40" height="18" fill="#f5b700" fill-opacity=".6" stroke="#d97706"/><circle cx="70" cy="70" r="3" fill="#b45309"/></svg></div><div class="k"><b>Size of shop 009</b><div class="mu">Width (m)</div><div class="in" style="padding:1px 4px">4.0</div><div class="mu">Depth (m)</div><div class="in" style="padding:1px 4px">6.0</div><div class="mu">= 24 m²</div><div class="b">Save</div></div></div></div>`]],
+   sub: ['Who may edit the 3D map', ['Admin and manager (as now)', 'Admin only']] },
+
+ { id: 'sms', t: 'SMS reminders', q: 'The text tenants get. Amharic SMS hold 70 letters each (English 160), so Amharic costs about twice as much per message.',
+   o: [
+   ['English', 'Short English texts, dates in both calendars. Cheapest: 1 SMS each.', () => `<div class="ph" style="background:#e9edf3">${['Dear Hana, rent for unit 012 (ETB 25,000) is due on 20 Dec 2026 (11 ታኅሣሥ 2019). Thank you. Medhanialem Mall 0911000000'].map(t => `<div class="c" style="margin-top:30px;border-radius:12px 12px 12px 2px">${t}</div>`).join('')}<div class="mu" style="padding:0 8px">1 SMS</div></div>`],
+   ['Amharic', 'All in Amharic. Easiest for most tenants; 2–3 SMS each.', () => `<div class="ph" style="background:#e9edf3"><div class="c" style="margin-top:30px;border-radius:12px 12px 12px 2px">ውድ ሃና፣ የሱቅ 012 ኪራይ (ብር 25,000) እስከ ታኅሣሥ 11 ቀን 2019 ይከፈላል። እናመሰግናለን። መድኃኔዓለም ሞል 0911000000</div><div class="mu" style="padding:0 8px">about 2 SMS</div></div>`],
+   ['Amharic + English', 'Both languages in one message. Everyone understands; most expensive (3–4 SMS).', () => `<div class="ph" style="background:#e9edf3"><div class="c" style="margin-top:20px;border-radius:12px 12px 12px 2px">ውድ ሃና፣ የሱቅ 012 ኪራይ ብር 25,000 ታኅሣሥ 11 ይከፈላል።<br>Dear Hana, rent for unit 012 (ETB 25,000) is due 20 Dec. Medhanialem Mall 0911000000</div><div class="mu" style="padding:0 8px">about 3–4 SMS</div></div>`],
+   ['Language per tenant', 'Each tenant chooses Amharic or English (a field on the tenant). Pay for Amharic only where it is wanted.', () => `<div class="ph">${nav('Tenants')}<div class="c"><b>Hana Tesfaye</b><div class="l" style="margin-top:4px">SMS language</div><div style="display:flex;gap:4px"><span class="chip" style="background:#2f5fb3;color:#fff">አማርኛ</span><span class="chip">English</span></div></div><div class="c"><b>Dawit Alemu</b><div class="l" style="margin-top:4px">SMS language</div><div style="display:flex;gap:4px"><span class="chip">አማርኛ</span><span class="chip" style="background:#2f5fb3;color:#fff">English</span></div></div></div>`]],
+   sub: ['Warn repeat late payers', ['Yes, warning instead of the friendly reminder (as now)', 'Friendly reminder for everyone']] }
+];
+
+// ---------- render ----------
+const L = 'ABCD';
+const $ = (id) => document.getElementById(id);
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem('destabet-ui-picks') || '{}') || {}; } catch (e) { saved = {}; }
+const st = Object.assign({ picks: {}, subs: {}, notes: {} }, saved);
+$('hero').innerHTML = `<div class="ph" style="width:150px">${S[0].o[0][2]().replace(/^<div class="ph">|<\/div>$/g, '')}</div><div style="width:220px;background:#2a3346;border-radius:12px;padding:6px">${bldg({ outline: '#0e1220', tower: 1, h: 150 })}</div>`;
+$('toc').innerHTML = S.map((s, i) => `<a href="#${s.id}" id="toc-${s.id}">${i + 1}. ${s.t}</a>`).join('');
+$('secs').innerHTML = S.map((s, i) => `<section class="band" id="${s.id}"><div class="wrap">
+  <h2>${i + 1}. ${s.t}</h2><p class="q">${s.q}</p>
+  <div class="opts" role="radiogroup" aria-label="${s.t}">${s.o.map((o, j) => `
+    <label class="opt" for="p-${s.id}-${L[j]}">
+      <div class="pv" aria-hidden="true">${o[2]()}</div>
+      <div class="tx"><b>${L[j]} · ${o[0]}${j === 0 ? '<span class="tag">built now</span>' : ''}</b><span>${o[1]}</span>
+        <button class="zoom" type="button" data-s="${i}" data-o="${j}">Bigger preview</button>
+        <span class="pick"><input type="radio" name="p-${s.id}" id="p-${s.id}-${L[j]}" value="${L[j]}"> Pick ${L[j]}</span></div>
+    </label>`).join('')}</div>
+  <div class="extra">${s.sub ? `<fieldset><legend>${s.sub[0]}</legend>${s.sub[1].map((x, k) => `<label class="r" for="s-${s.id}-${k}"><input type="radio" name="s-${s.id}" id="s-${s.id}-${k}" value="${k}" ${k === 0 ? 'checked' : ''}> ${x}</label>`).join('')}</fieldset>` : '<div></div>'}
+    <div><label for="n-${s.id}" class="note">Notes for section ${i + 1} (optional)</label><textarea id="n-${s.id}" placeholder="e.g. like B, but keep the Bill button"></textarea></div></div>
+</div></section>`).join('');
+
+function apply() {
+  for (const s of S) {
+    if (st.picks[s.id]) { const r = $(`p-${s.id}-${st.picks[s.id]}`); if (r) r.checked = true; }
+    if (s.sub && st.subs[s.id] != null) { const r = $(`s-${s.id}-${st.subs[s.id]}`); if (r) r.checked = true; }
+    if (st.notes[s.id]) $(`n-${s.id}`).value = st.notes[s.id];
+  }
+  if (st.notes.general) $('n-general').value = st.notes.general;
+  count();
+}
+function count() {
+  let n = 0;
+  for (const s of S) { const on = !!st.picks[s.id]; n += on; $(`toc-${s.id}`).classList.toggle('done', on); }
+  $('cnt').textContent = n; $('tot').textContent = S.length;
+}
+function save() {
+  try { localStorage.setItem('destabet-ui-picks', JSON.stringify(st)); } catch (e) { /* private mode: picks just are not remembered */ }
+  count();
+}
+document.addEventListener('change', (e) => {
+  const t = e.target, m = t.name && t.name.match(/^([ps])-(.+)$/);
+  if (!m) return;
+  if (m[1] === 'p') st.picks[m[2]] = t.value; else st.subs[m[2]] = Number(t.value);
+  save();
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.tagName !== 'TEXTAREA' || !t.id.startsWith('n-')) return;
+  st.notes[t.id.slice(2)] = t.value; save();
+});
+function text() {
+  const lines = ['DESTABET UI PICKS'];
+  S.forEach((s, i) => {
+    const p = st.picks[s.id], o = p ? s.o[L.indexOf(p)] : null;
+    let line = `${i + 1} ${s.t}: ${o ? `${p} — ${o[0]}${p === 'A' ? ' (built now)' : ''}` : 'not picked (keep A)'}`;
+    if (s.sub) line += ` | ${s.sub[0]}: ${s.sub[1][st.subs[s.id] ?? 0]}`;
+    if (st.notes[s.id] && st.notes[s.id].trim()) line += ` | notes: ${st.notes[s.id].trim().replace(/\s+/g, ' ')}`;
+    lines.push(line);
+  });
+  if (st.notes.general && st.notes.general.trim()) lines.push(`Other: ${st.notes.general.trim().replace(/\s+/g, ' ')}`);
+  return lines.join('\n');
+}
+$('copy').addEventListener('click', async () => {
+  const t = text(), b = $('copy');
+  try { await navigator.clipboard.writeText(t); b.textContent = 'Copied ✓ — paste it in the chat'; $('out').classList.remove('on'); }
+  catch (e) { $('outtext').value = t; $('out').classList.add('on'); $('outtext').focus(); $('outtext').select(); b.textContent = 'Select the text below'; }
+  setTimeout(() => { b.textContent = 'Copy my picks'; }, 4000);
+});
+$('reset').addEventListener('click', () => {
+  for (const s of S) { st.picks[s.id] = 'A'; $(`p-${s.id}-A`).checked = true; }
+  save();
+});
+document.addEventListener('click', (e) => {
+  const z = e.target.closest('.zoom');
+  if (!z) return;
+  e.preventDefault();
+  const s = S[+z.dataset.s], o = s.o[+z.dataset.o];
+  $('dlgt').textContent = `${s.t} — ${L[+z.dataset.o]} · ${o[0]}`;
+  $('dlgb').innerHTML = o[2]();
+  $('dlg').showModal();
+});
+$('dlgx').addEventListener('click', () => $('dlg').close());
+$('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
+addEventListener('claude:export', (e) => e.detail.setRows('#secs', S.map((s, i) => ({ Section: `${i + 1} ${s.t}`, Pick: st.picks[s.id] || '', Notes: st.notes[s.id] || '' }))));
+const h = window.claude?.hot;
+if (h) { h.snapshot(() => st); h.ready((d) => { if (d && d.picks) { Object.assign(st, d); apply(); } }); }
+apply();
+}
+</script>
+</body>
+</html>

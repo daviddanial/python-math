@@ -1,0 +1,236 @@
+# Rough building description for cad/rough_to_layout.py (no AutoCAD needed). See cad/ROUGH_MODE.md.
+# All sizes in metres. Estimates are fine — the model is marked 'approximate' in the apps.
+# Tips for estimating from a photo: a storey is usually 3.2-4.0 m; a door ~2.1 m high; a car ~4.5 m long;
+# a shop front is often 4-8 m wide. Pacing the street side (1 step ~ 0.75 m) is better than guessing.
+building: medhanialem
+# building settings copied from projects/medhanialem/rough_spec.yaml
+footprint:
+  outline:
+  - [0.0, 15.6]
+  - [1.3, 5.9]
+  - [15.8, 1.0]
+  - [30.4, 0.0]
+  - [44.6, 1.3]
+  - [57.2, 5.4]
+  - [67.6, 10.5]
+  - [75.0, 17.2]
+  - [80.2, 25.1]
+  - [74.9, 31.9]
+  - [63.9, 34.1]
+  - [46.3, 33.2]
+  - [31.6, 31.9]
+  - [17.3, 34.1]
+  - [15.8, 28.9]
+  - [4.0, 33.1]
+floor_to_floor_m: 3.8
+slab_thickness_m: 0.3
+unit_height_m: 3.2
+corridor: {layout: central, width_m: 12, atrium_m: 6, atrium_ends_m: 4}
+facade_photos: []
+
+floors:
+  - key: "ground"
+    name: "Ground Floor"
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "G01", area_m2: 58.0}
+      - {number: "G02", area_m2: 58.0}
+      - {number: "G03", area_m2: 58.0}
+      - {number: "G04", area_m2: 58.0}
+      - {number: "G05", area_m2: 58.0}
+      - {number: "G06", area_m2: 58.0}
+      - {number: "G07", area_m2: 58.0}
+      - {number: "G08", area_m2: 58.0}
+      - {number: "G09", area_m2: 58.0}
+      - {number: "G10", area_m2: 58.0}
+      - {number: "G11", area_m2: 58.0}
+      - {number: "G12", area_m2: 58.0}
+      - {number: "G13", area_m2: 58.0}
+      - {number: "G14", area_m2: 58.0}
+      - {number: "G15", area_m2: 58.0}
+      - {number: "G16", area_m2: 58.0}
+      - {number: "G17", area_m2: 58.0}
+      - {number: "G18", area_m2: 58.0}
+      - {number: "G19", area_m2: 58.0}
+      - {number: "G20", area_m2: 58.0}
+      - {number: "G21", area_m2: 58.0}
+      - {number: "G22", area_m2: 58.0}
+      - {number: "G23", area_m2: 58.0}
+      - {number: "G24", area_m2: 58.0}
+      - {number: "G25", area_m2: 58.0}
+      - {number: "G26", area_m2: 58.0}
+  - key: "1"
+    name: "Floor 1"
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "101", area_m2: 58.0}
+      - {number: "102", area_m2: 58.0}
+      - {number: "103", area_m2: 58.0}
+      - {number: "104", area_m2: 58.0}
+      - {number: "105", area_m2: 58.0}
+      - {number: "106", area_m2: 58.0}
+      - {number: "107", area_m2: 58.0}
+      - {number: "108", area_m2: 58.0}
+      - {number: "109", area_m2: 58.0}
+      - {number: "110", area_m2: 58.0}
+      - {number: "111", area_m2: 58.0}
+      - {number: "112", area_m2: 58.0}
+      - {number: "113", area_m2: 58.0}
+      - {number: "114", area_m2: 58.0}
+      - {number: "115", area_m2: 58.0}
+      - {number: "116", area_m2: 58.0}
+      - {number: "117", area_m2: 58.0}
+      - {number: "118", area_m2: 58.0}
+      - {number: "119", area_m2: 58.0}
+      - {number: "120", area_m2: 58.0}
+      - {number: "121", area_m2: 58.0}
+      - {number: "122", area_m2: 58.0}
+      - {number: "123", area_m2: 58.0}
+      - {number: "124", area_m2: 58.0}
+      - {number: "125", area_m2: 58.0}
+      - {number: "126", area_m2: 58.0}
+  - key: "2"
+    name: "Floor 2"
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "201", area_m2: 58.0}
+      - {number: "202", area_m2: 58.0}
+      - {number: "203", area_m2: 58.0}
+      - {number: "204", area_m2: 58.0}
+      - {number: "205", area_m2: 58.0}
+      - {number: "206", area_m2: 58.0}
+      - {number: "207", area_m2: 58.0}
+      - {number: "208", area_m2: 58.0}
+      - {number: "209", area_m2: 58.0}
+      - {number: "210", area_m2: 58.0}
+      - {number: "211", area_m2: 58.0}
+      - {number: "212", area_m2: 58.0}
+      - {number: "213", area_m2: 58.0}
+      - {number: "214", area_m2: 58.0}
+      - {number: "215", area_m2: 58.0}
+      - {number: "216", area_m2: 58.0}
+      - {number: "217", area_m2: 58.0}
+      - {number: "218", area_m2: 58.0}
+      - {number: "219", area_m2: 58.0}
+      - {number: "220", area_m2: 58.0}
+      - {number: "221", area_m2: 58.0}
+      - {number: "222", area_m2: 58.0}
+      - {number: "223", area_m2: 58.0}
+      - {number: "224", area_m2: 58.0}
+      - {number: "225", area_m2: 58.0}
+      - {number: "226", area_m2: 58.0}
+  - key: "3"
+    name: "Floor 3"
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "301", area_m2: 58.0}
+      - {number: "302", area_m2: 58.0}
+      - {number: "303", area_m2: 58.0}
+      - {number: "304", area_m2: 58.0}
+      - {number: "305", area_m2: 58.0}
+      - {number: "306", area_m2: 58.0}
+      - {number: "307", area_m2: 58.0}
+      - {number: "308", area_m2: 58.0}
+      - {number: "309", area_m2: 58.0}
+      - {number: "310", area_m2: 58.0}
+      - {number: "311", area_m2: 58.0}
+      - {number: "312", area_m2: 58.0}
+      - {number: "313", area_m2: 58.0}
+      - {number: "314", area_m2: 58.0}
+      - {number: "315", area_m2: 58.0}
+      - {number: "316", area_m2: 58.0}
+      - {number: "317", area_m2: 58.0}
+      - {number: "318", area_m2: 58.0}
+      - {number: "319", area_m2: 58.0}
+      - {number: "320", area_m2: 58.0}
+      - {number: "321", area_m2: 58.0}
+      - {number: "322", area_m2: 58.0}
+      - {number: "323", area_m2: 58.0}
+      - {number: "324", area_m2: 58.0}
+      - {number: "325", area_m2: 58.0}
+      - {number: "326", area_m2: 58.0}
+  - key: "4"
+    name: "Floor 4"
+    atrium: false
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "401", area_m2: 115.0}
+      - {number: "402", area_m2: 115.0}
+      - {number: "403", area_m2: 115.0}
+      - {number: "404", area_m2: 115.0}
+      - {number: "405", area_m2: 115.0}
+      - {number: "406", area_m2: 115.0}
+      - {number: "407", area_m2: 115.0}
+      - {number: "408", area_m2: 115.0}
+      - {number: "409", area_m2: 115.0}
+      - {number: "410", area_m2: 115.0}
+      - {number: "411", area_m2: 115.0}
+      - {number: "412", area_m2: 115.0}
+      - {number: "413", area_m2: 115.0}
+  - key: "5"
+    name: "Floor 5 (tower)"
+    atrium: false
+    corridor: {"layout": "central", "width_m": 3}
+    footprint: {"outline": [[4, 7], [26, 7], [26, 27], [4, 27]]}
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "501", area_m2: 60.0}
+      - {number: "502", area_m2: 60.0}
+      - {number: "503", area_m2: 60.0}
+      - {number: "504", area_m2: 60.0}
+      - {number: "505", area_m2: 60.0}
+      - {number: "506", area_m2: 60.0}
+  - key: "6"
+    name: "Floor 6 (tower)"
+    atrium: false
+    corridor: {"layout": "central", "width_m": 3}
+    footprint: {"outline": [[4, 7], [26, 7], [26, 27], [4, 27]]}
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "601", area_m2: 60.0}
+      - {number: "602", area_m2: 60.0}
+      - {number: "603", area_m2: 60.0}
+      - {number: "604", area_m2: 60.0}
+      - {number: "605", area_m2: 60.0}
+      - {number: "606", area_m2: 60.0}
+  - key: "7"
+    name: "Floor 7 (tower)"
+    atrium: false
+    corridor: {"layout": "central", "width_m": 3}
+    footprint: {"outline": [[4, 7], [26, 7], [26, 27], [4, 27]]}
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "701", area_m2: 60.0}
+      - {number: "702", area_m2: 60.0}
+      - {number: "703", area_m2: 60.0}
+      - {number: "704", area_m2: 60.0}
+      - {number: "705", area_m2: 60.0}
+      - {number: "706", area_m2: 60.0}
+  - key: "8"
+    name: "Floor 8 (tower)"
+    atrium: false
+    corridor: {"layout": "central", "width_m": 3}
+    footprint: {"outline": [[4, 7], [26, 7], [26, 27], [4, 27]]}
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "801", area_m2: 60.0}
+      - {number: "802", area_m2: 60.0}
+      - {number: "803", area_m2: 60.0}
+      - {number: "804", area_m2: 60.0}
+      - {number: "805", area_m2: 60.0}
+      - {number: "806", area_m2: 60.0}
+  - key: "9"
+    name: "Floor 9 (tower)"
+    atrium: false
+    corridor: {"layout": "central", "width_m": 3}
+    footprint: {"outline": [[4, 7], [26, 7], [26, 27], [4, 27]]}
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "901", area_m2: 60.0}
+      - {number: "902", area_m2: 60.0}
+      - {number: "903", area_m2: 60.0}
+      - {number: "904", area_m2: 60.0}
+      - {number: "905", area_m2: 60.0}
+      - {number: "906", area_m2: 60.0}
+  - key: "10"
+    name: "Floor 10 (tower)"
+    atrium: false
+    corridor: {"layout": "central", "width_m": 3}
+    footprint: {"outline": [[4, 7], [26, 7], [26, 27], [4, 27]]}
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "1001", area_m2: 60.0}
+      - {number: "1002", area_m2: 60.0}
+      - {number: "1003", area_m2: 60.0}
+      - {number: "1004", area_m2: 60.0}
+      - {number: "1005", area_m2: 60.0}
+      - {number: "1006", area_m2: 60.0}

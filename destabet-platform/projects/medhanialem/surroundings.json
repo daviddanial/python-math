@@ -1,0 +1,11 @@
+{
+ "source": "OpenStreetMap (ODbL)",
+ "osm_elements": 51,
+ "parts": 8,
+ "radius_m": 170.0,
+ "frame_rms_m": 0.04,
+ "center_local": [
+  39.1,
+  19.3
+ ]
+}

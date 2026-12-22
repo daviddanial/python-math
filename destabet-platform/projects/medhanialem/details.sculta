@@ -1,0 +1,9 @@
+# Medhanialem Mall — extra facade pieces made with Sculta (wrong-nebula/sculta).
+# White panel-clad wing on the LEFT of the tower when seen from the front (the big
+# white cladding volume in the facade photos): from the podium roof up to the tower roof.
+# Frame: x along the front (left → right seen from the street), y from the front backwards, z up.
+# Tower floor box: x 4..26, y 7..27, z 19..41.8. The wing sits at x 4..8.5 and comes 2 m forward.
+units("m")
+wing = box(4.5, 22.0, 23.0) | move(6.25, 16.0, 30.5) | mat("white_panel", color=(0.91, 0.93, 0.90), roughness=0.65)
+# dark cap strip on top of the wing
+cap = box(4.7, 22.2, 0.35) | move(6.25, 16.0, 42.15) | mat("cap_dark", color=(0.22, 0.24, 0.26), roughness=0.6)

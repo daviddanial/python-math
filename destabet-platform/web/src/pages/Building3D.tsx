@@ -1,0 +1,274 @@
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { Canvas } from '@react-three/fiber';
+import { Bounds, OrbitControls } from '@react-three/drei';
+import { api, ApiError, buildingApi } from '../lib/api';
+import { daysLabel, etb } from '../lib/format';
+import type { Floor, Tenant } from '../lib/types';
+import { useLoad } from '../lib/useLoad';
+import { Building, LOOKS, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Look, type Pick } from '../three/Building';
+import { SiteLayer } from '../three/Building';
+import { MapEditor, rectFrom, type DrawHow, type MapData, type Tool, type UnitRow } from './MapEditor';
+import { BarFallback, Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
+import { BillPayment, CollectRent } from './Payments';
+
+interface Summary {
+  unit: { unitNumber: string; floorName: string; rentGross: number; sizeM2: number | null; equipment: string | null; problems: string | null };
+  lease: { leaseId: number; rentDays: number; billDays: number | null; contractDays: number; endDate: string } | null;
+  tenant: { id: number; fullName: string; phone?: string } | null;
+  openPenalties: { id: number; amount: number; status: string }[];
+  parking: { plate: string; spaceId: string | null }[];
+  items: { name: string; quantity: number }[];
+  displayStatus: DisplayStatus;
+  late?: { lateFlag: 'overdue' | 'repeat_late' | null; overdueDays: number; latePayments12m: number };
+}
+
+const FACADE_KEY = 'destabet.hideFacade';
+/** Short floor label for the strip: G, 1 … 10, B1. */
+const floorLabel = (k: string) => (k === 'ground' ? 'G' : /^b\d+$/i.test(k) ? k.toUpperCase() : k);
+const floorRank = (k: string) => (k === 'ground' ? 0 : /^b\d+$/i.test(k) ? -Number(k.slice(1)) : Number(k) || 0);
+
+export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange }: {
+  focusFloor?: string | null; // Dashboard floor list: show the building up to this floor (null = all)
+  onFloorChange?: (floorKey: string | null) => void; // the floor strip on the 3D changed the floor (Dashboard keeps its list in step)
+  title?: string;
+  canEdit?: boolean;          // admin / manager: may change the 3D map
+  editUnit?: string | null;   // open the editor on this unit (from Units → "Put on 3D map")
+}) {
+  const model = useLoad(() => buildingApi<{ url: string; version: number; geometrySource?: string }>('/model').catch((e) => {
+    if (e instanceof ApiError && e.status === 404) return null; throw e;
+  }), []);
+  // quiet: refreshed every minute in the background, so no top bar each time
+  const statusMap = useLoad(() => buildingApi<{ units: Record<string, { status: DisplayStatus }> }>('/unit-status', { quiet: true }), []);
+  const floors = useLoad(() => api<Floor[]>('/floors'), []);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [cutaway, setCutaway] = useState<string | null>(null);
+  // Facade: shown when the model has the detailed facade (the building looks like the photos) and the floors stay one
+  // click away on the floor strip; a plain glass-box model hides it. A person's own choice is remembered on the device.
+  const [hideShellPref, setHideShellPref] = useState<boolean | null>(() => { try { const v = localStorage.getItem(FACADE_KEY); return v === null ? null : v === '1'; } catch { return null; } });
+  const [hasFacade, setHasFacade] = useState(false);
+  const hideShell = hideShellPref ?? !hasFacade;
+  const setHideShell = (v: boolean, remember = false) => { setHideShellPref(v); if (remember) try { localStorage.setItem(FACADE_KEY, v ? '1' : '0'); } catch { /* private mode */ } };
+  const [geometrySource, setGeometrySource] = useState('cad');
+  const [dialog, setDialog] = useState<{ kind: 'rent' | 'bill'; tenant: Tenant } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  // own key: 'destabet.look' is the app's Look (theme, buttons …) and must not be overwritten by the 3D look
+  const [look, setLookState] = useState<Look>(() => { try { const v = localStorage.getItem('destabet.look3d'); return LOOKS.some((l) => l.id === v) ? v as Look : 'soft'; } catch { return 'soft'; } });
+  const setLook = (l: Look) => { setLookState(l); try { localStorage.setItem('destabet.look3d', l); } catch { /* private mode */ } };
+  // 3D map editing (merged units, closed alleys, corridor shelves)
+  const map = useLoad(() => buildingApi<MapData>('/map'), []);
+  const [mapData, setMapData] = useState<MapData | null>(null);
+  const units = useLoad(() => (canEdit ? api<UnitRow[]>('/units') : Promise.resolve([] as UnitRow[])), [canEdit]);
+  const [editing, setEditing] = useState(canEdit && !!editUnit);
+  const [tool, setTool] = useState<Tool>('link');
+  const [unitId, setUnitId] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [drawFloor, setDrawFloor] = useState('');
+  const [modelUnits, setModelUnits] = useState<string[]>([]);
+  const [siteUrl, setSiteUrl] = useState<string | null>(null);
+  const [showSite, setShowSite] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);   // red unit numbers + floor names on the 3D model
+  useEffect(() => { // Sculta site model (roads, kerbs, islands, neighbours), if published next to the building model
+    const u = model.data?.url; if (!u) return;
+    const su = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_site.glb');
+    if (su === u) return;
+    fetch(su, { method: 'HEAD' }).then((r) => { if (r.ok) setSiteUrl(su); }).catch(() => {});
+  }, [model.data?.url]);
+  const [snap, setSnap] = useState(0.5);                       // corners snap to this many metres (0 = off)
+  const [drawHow, setDrawHow] = useState<DrawHow>('corners');  // click corners, or one corner + typed width × depth
+  const [size, setSize] = useState({ w: 3, d: 4 });
+  useEffect(() => { if (map.data) setMapData(map.data); }, [map.data]);
+  useEffect(() => { // preselect the unit sent from the Units page
+    if (editUnit && units.data && !unitId) { const u = units.data.find((x) => x.unitNumber === editUnit); if (u) setUnitId(u.id); }
+  }, [units.data, editUnit]);
+  const drawing = editing && tool !== 'link' && tool !== 'erase';
+  const erasing = editing && tool === 'erase';
+  const pencilHeld = useRef(false);
+  useEffect(() => {
+    if (focusFloor === undefined) return;
+    setCutaway(focusFloor);
+    setPick(focusFloor ? { kind: 'floor', floorKey: focusFloor } : null);
+  }, [focusFloor]);
+  const chooseFloor = (k: string | null) => { setCutaway(k); setPick(k ? { kind: 'floor', floorKey: k } : null); onFloorChange?.(k); };
+  const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorRank(b.floorKey) - floorRank(a.floorKey));
+  function addPoint(p: FloorPoint) {
+    if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
+    setErr(null);
+    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
+    const pt: [number, number] = [Number(sn(p.x).toFixed(2)), Number(sn(p.z).toFixed(2))];
+    if (tool === 'rect') { // first corner, then the opposite corner → rectangle
+      setDraft((d) => {
+        if (d && d.floorKey === p.floorKey && d.points.length === 1) {
+          const [x1, z1] = d.points[0];
+          if (x1 === pt[0] && z1 === pt[1]) return d;
+          const xa = Math.min(x1, pt[0]), xb = Math.max(x1, pt[0]), za = Math.min(z1, pt[1]), zb = Math.max(z1, pt[1]);
+          return { ...d, points: [[xa, za], [xb, za], [xb, zb], [xa, zb]] };
+        }
+        return { floorKey: p.floorKey, points: [pt], baseY: p.slabTop, height: 3 };
+      });
+      return;
+    }
+    if (drawHow === 'size') { // one corner + typed sizes
+      setDraft((d) => ({ floorKey: p.floorKey, points: rectFrom(pt, size.w, size.d), baseY: p.slabTop, height: d?.height ?? 3 }));
+      return;
+    }
+    setDraft((d) => d && d.floorKey === p.floorKey ? { ...d, points: [...d.points, pt] }
+      : { floorKey: p.floorKey, points: [pt], baseY: p.slabTop, height: 3 });
+  }
+  function pencilDown(p: FloorPoint) {
+    if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
+    setErr(null); pencilHeld.current = true;
+    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
+    setDraft({ floorKey: p.floorKey, points: [[Number(sn(p.x).toFixed(2)), Number(sn(p.z).toFixed(2))]], baseY: p.slabTop, height: 3 });
+  }
+  function pencilMove(p: FloorPoint) {
+    if (!pencilHeld.current) return;
+    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
+    setDraft((d) => {
+      if (!d || d.floorKey !== p.floorKey) return d;
+      const [lx, lz] = d.points[d.points.length - 1];
+      const sx = Number(sn(p.x).toFixed(2)), sz = Number(sn(p.z).toFixed(2));
+      if (sx === lx && sz === lz) return d;
+      if (d.points.length > 1 && Math.hypot(sx - lx, sz - lz) < 1) return d;
+      return { ...d, points: [...d.points, [sx, sz]] };
+    });
+  }
+  const pencilUp = () => { pencilHeld.current = false; };
+  useEffect(() => {
+    const up = () => { pencilHeld.current = false; };
+    window.addEventListener('pointerup', up);
+    return () => window.removeEventListener('pointerup', up);
+  }, []);
+  function handlePick(p: Pick | null) {
+    if (erasing && p?.kind === 'unit' && p.shapeId) {   // eraser tool: click a drawn shape to delete it
+      buildingApi(`/map/shapes/${p.shapeId}`, { method: 'DELETE' }).then(() => { map.reload(); statusMap.reload(); setPick(null); }).catch((e: Error) => setErr(e.message));
+      return;
+    }
+    setPick(p);
+  }
+  useEffect(() => { if (drawing && drawFloor) { setCutaway(drawFloor); setHideShellPref(true); } }, [drawing, drawFloor]);
+
+  useEffect(() => { // live-ish status: refresh every 60 s
+    const t = setInterval(statusMap.reload, 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    setSummary(null);
+    if (pick?.kind !== 'unit') return;
+    buildingApi<Summary>(`/units/${pick.unitNumber}/summary`).then(setSummary).catch((e) => setErr(e.message));
+  }, [pick]);
+
+  const status: Record<string, DisplayStatus> = Object.fromEntries(Object.entries(statusMap.data?.units ?? {}).map(([k, v]) => [k, v.status]));
+  async function openDialog(kind: 'rent' | 'bill') {
+    if (!summary?.tenant) return;
+    setDialog({ kind, tenant: await api<Tenant>(`/tenants/${summary.tenant.id}`).then((t) => ({ ...t, numberOfUnits: t.leases.length })) });
+  }
+  const refresh = () => { setDialog(null); statusMap.reload(); setPick(pick ? { ...pick } : null); };
+
+  if (model.data === null) {
+    return <section><h2>3D Building</h2><div className="card">No 3D model is registered yet. Build one with <code>scripts/build_3d.sh</code> (see AGENT_RUNBOOK.md, Phase 5).</div></section>;
+  }
+  return (
+    <section className="viewer">
+      <div className="toolbar">
+        <h2>{title}</h2>
+        <label className="check"><input type="checkbox" checked={hideShell} onChange={(e) => setHideShell(e.target.checked, true)} /> Hide facade</label>
+        <label className="check"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> Numbers</label>
+        {siteUrl && <label className="check"><input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Site</label>}
+        {siteUrl && showSite && <span className="muted" style={{ fontSize: 11 }}>Map © OpenStreetMap contributors (ODbL)</span>}
+        {canEdit && <button className={editing ? 'active' : 'secondary'} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); }}>
+          {editing ? 'Done editing' : 'Edit 3D map'}</button>}
+        {(geometrySource === 'rough' || model.data?.geometrySource === 'rough') && (
+          <span className="badge approx" title="Built from a photo and rough sizes, not from measured plans. Unit positions and sizes are indicative only.">
+            Approximate layout (not measured)
+          </span>
+        )}
+        <select value={look} onChange={(e) => setLook(e.target.value as Look)} aria-label="3D look">{LOOKS.map((l) => <option key={l.id} value={l.id}>Look: {l.label}</option>)}</select>
+        <span className="legend">{Object.entries(STATUS_COLORS).map(([k, c]) => <span key={k}><i style={{ background: lookColor(c, look, k) }} />{k.replace(/_/g, ' ')}</span>)}</span>
+      </div>
+      <ErrorBox error={model.error ?? statusMap.error ?? err} />
+      <div className="viewer-body">
+        <div className="canvas-wrap" style={{ background: LOOKS.find((l) => l.id === look)?.bg }}>
+          {model.data && (
+            <ModelBoundary><Canvas camera={{ position: [30, 25, 30], fov: 45 }} dpr={[1, 2]} gl={{ antialias: true }}>
+              <hemisphereLight args={['#ffffff', '#b9c2cf', 0.55]} />
+              <ambientLight intensity={0.45} />
+              <directionalLight position={[20, 40, 10]} intensity={1.2} />
+              <Suspense fallback={<BarFallback />}>
+                <Bounds fit clip observe margin={1.2}>
+                  <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
+                    look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
+                    labels={showLabels} floorNames={Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name]))}
+                    onFloorPoint={drawing && tool !== 'pencil' ? addPoint : undefined}
+                    onFloorPointerDown={drawing && tool === 'pencil' ? pencilDown : undefined}
+                    onFloorPointerMove={drawing && tool === 'pencil' ? pencilMove : undefined}
+                    onFloorPointerUp={drawing && tool === 'pencil' ? pencilUp : undefined}
+                    onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
+                </Bounds>
+              </Suspense>
+              {siteUrl && showSite && (
+                <Suspense fallback={null}><SiteLayer url={siteUrl} /></Suspense>
+              )}
+              <OrbitControls makeDefault />
+            </Canvas></ModelBoundary>
+          )}
+          {/* quiet floor strip: every floor one click away, with the facade on (the building is cut at that floor) or off */}
+          {stripFloors.length > 0 && !drawing && (
+            <nav className="floor-strip" aria-label="Floors">
+              <button className={`all ${cutaway === null ? 'on' : ''}`} aria-pressed={cutaway === null} title="Whole building" onClick={() => chooseFloor(null)}>All</button>
+              <hr />
+              {stripFloors.map((f) => (
+                <button key={f.id} className={cutaway === f.floorKey ? 'on' : ''} aria-pressed={cutaway === f.floorKey} title={f.name}
+                  onClick={() => chooseFloor(cutaway === f.floorKey ? null : f.floorKey)}>{floorLabel(f.floorKey)}</button>
+              ))}
+            </nav>
+          )}
+          {cutaway !== null && !drawing && (
+            <div className="floor-hint">{stripFloors.find((f) => f.floorKey === cutaway)?.name ?? cutaway}{hideShell ? '' : ' · cut through the facade'} · click a unit</div>
+          )}
+        </div>
+        <aside className="panel">
+          {editing && mapData && units.data ? (
+            <MapEditor units={units.data} map={mapData} modelUnits={modelUnits} pick={pick} tool={tool} setTool={setTool}
+              unitId={unitId} setUnitId={setUnitId} draft={draft} setDraft={setDraft} drawFloor={drawFloor} setDrawFloor={setDrawFloor}
+              snap={snap} setSnap={setSnap} drawHow={drawHow} setDrawHow={setDrawHow} size={size} setSize={setSize}
+              floors={floors.data ?? []} onChanged={(m) => { setMapData(m); statusMap.reload(); }} />
+          ) : <>
+          {!pick && <p className="muted">Click a unit or a floor slab.</p>}
+          {pick?.kind === 'floor' && (() => {
+            const f = floors.data?.find((x) => x.floorKey === pick.floorKey);
+            return f ? <><h3>{f.name}</h3><p>{f.totalUnits} units · {f.rentedUnits} rented · {f.freeUnits} free · {f.underMaintenance} maintenance</p></> : null;
+          })()}
+          {summary && (
+            <>
+              <h3>Unit {summary.unit.unitNumber} <Badge value={summary.displayStatus} /></h3>
+              <p>{summary.unit.floorName} · {etb(summary.unit.rentGross)} / month{summary.unit.sizeM2 ? ` · ${summary.unit.sizeM2} m²` : ''}</p>
+              {summary.tenant ? <p><b>{summary.tenant.fullName}</b>{summary.tenant.phone ? ` · ${summary.tenant.phone}` : ''}
+                {summary.late && <LateFlag flag={summary.late.lateFlag} overdueDays={summary.late.overdueDays} latePayments12m={summary.late.latePayments12m} />}</p> : <p>Free unit</p>}
+              {summary.lease && (
+                <ul>
+                  <li>Rent: {daysLabel(summary.lease.rentDays)}</li>
+                  <li>Bill: {daysLabel(summary.lease.billDays, 'No bill date')}</li>
+                  <li>Contract: {daysLabel(summary.lease.contractDays)}</li>
+                </ul>
+              )}
+              {summary.openPenalties.length > 0 && <p className="neg">Open penalties: {summary.openPenalties.map((p) => etb(p.amount)).join(', ')}</p>}
+              {summary.parking.length > 0 && <p>Parked: {summary.parking.map((p) => `${p.plate} (${p.spaceId ?? '—'})`).join(', ')}</p>}
+              <p className="muted">Equipment: {summary.unit.equipment || 'not specified'} · Problems: {summary.unit.problems || 'not specified'}</p>
+              {summary.tenant && (
+                <div className="row">
+                  <button onClick={() => openDialog('rent')}>Collect Rent</button>
+                  <button onClick={() => openDialog('bill')}>Add Bill</button>
+                </div>
+              )}
+            </>
+          )}
+          </>}
+        </aside>
+      </div>
+      {dialog?.kind === 'rent' && <CollectRent tenant={dialog.tenant} onClose={() => setDialog(null)} onSaved={refresh} />}
+      {dialog?.kind === 'bill' && <BillPayment tenant={dialog.tenant} onClose={() => setDialog(null)} onSaved={refresh} />}
+    </section>
+  );
+}

@@ -1,0 +1,78 @@
+# Bole Medhanialem Mall — DRAFT building settings for the no-AutoCAD path (cad/ROUGH_MODE.md).
+# The podium OUTLINE is FROM MAP: OpenStreetMap building w196817802 "Medhanialem Building" (via Overture Maps 2026-12-16.0),
+#   made with  cad/footprint_from_map.py --lat 8.997657 --lon 38.786218 --front-faces east  (see footprint_from_map.geojson).
+#   Map data © OpenStreetMap contributors (ODbL). A map outline is the ROOF EDGE traced from aerial imagery: expect ±1-2 m.
+# EVERYTHING ELSE below is an ESTIMATE from public photos (2026-12-17): storey height, hall width, atrium, tower.
+# Replace estimates with management's numbers or your own measurements (README.md §3), then rebuild.
+# This file is a TEMPLATE: it has no units. Make the real spec from the units in the database with
+#   scripts/build_3d.sh --rough-init projects/medhanialem/rough_spec.draft.yaml projects/medhanialem/rough_spec.yaml
+building: medhanialem
+
+footprint:
+  # Outline of the ground floor = the whole 5-level mall podium. The 6 tower floors (5-10) have their own, smaller outline below.
+  # x = along the main front (the side facing the roundabout, compass bearing ~106°, i.e. east-south-east),
+  #     left (south end) to right (north end) as seen from the roundabout;  y = from the front backwards (towards the west).
+  # FROM MAP: 80.2 m along the front x 34.1 m deep, 2,151 m² roof area; the front is a long convex curve,
+  # with a notch in the back wall near x = 16 m.
+  outline: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5], [75.0, 17.2],
+            [80.2, 25.1], [74.9, 31.9], [63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1], [15.8, 28.9], [4.0, 33.1]]
+
+# [owner photos 2026-12-18] the front is ONE smooth curve: the map's straight pieces are smoothed into it.
+# Same curve as the facade (projects/medhanialem/facade_spec.yaml, blender/facade_kit.py).
+front:
+  path: [[0.0, 15.6], [1.3, 5.9], [15.8, 1.0], [30.4, 0.0], [44.6, 1.3], [57.2, 5.4], [67.6, 10.5], [75.0, 17.2], [80.2, 25.1]]
+  smooth: true
+
+# [owner 2026-12-21] "The back faces should be mirror of the front": the back has the same open galleries with shop
+# fronts and glass railings. The back wall's map points are smoothed the same way, and the podium floors take
+# back_setback_m like front_setback_m. Right to left as seen from the street; stops at the notch behind the tower.
+back:
+  path: [[80.2, 25.1], [74.9, 31.9], [63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]]
+  smooth: true
+
+floor_to_floor_m: 3.8        # ESTIMATE: storeys look slightly taller than 3.5 m on the facade photos
+slab_thickness_m: 0.3
+unit_height_m: 3.2
+
+corridor:
+  layout: central            # [photo] shops on both sides of a central hall
+  width_m: 12                # ESTIMATE: shop front to shop front across the hall
+  atrium_m: 6                # ESTIMATE: open void in the middle (glass railings, skylight above) -> galleries of ~3 m each side
+  atrium_ends_m: 4           # ESTIMATE: gallery/bridge at each end of the void
+
+# Facade photos: use ONLY photos you took yourself or have written permission to use (README.md §4).
+# One photo for the podium front (covers ground..4 by default), one for the tower front (floors 5..10).
+# "facing: south" here means the layout's FRONT side (y = 0, the roundabout side), not the compass direction.
+facade_photos: []
+#  - {file: photos/front.jpg, facing: south, corners: [[TLx, TLy], [TRx, TRy], [BRx, BRy], [BLx, BLy]]}
+#  - {file: photos/tower_front.jpg, facing: south, from_floor: "5", up_to_floor: "10", corners: [[TLx, TLy], [TRx, TRy], [BRx, BRy], [BLx, BLy]]}
+
+floors:
+  # [photo] street side shows ground + 3 open-gallery floors + a glazed top floor = 5 levels (the podium),
+  # plus [owner] 6 tower floors on the left part = 11 levels in total.
+  # The interior photo also seems to show a level BELOW the atrium floor: if there is a basement with shops,
+  # add  {key: "b1", name: "Basement"}  FIRST in this list (the lowest floor listed is the atrium floor, with no void).
+  # [owner photos 2026-12-18] ground..3 have OPEN GALLERIES on the street side: the outline (roof edge on the map) is the
+  # railing line, the shop fronts stand ~2.5 m behind it (ESTIMATE from the photos). The gallery slabs, dark slab edges,
+  # glass railings and shop fronts are made by blender/facade_kit.py.
+  - {key: "ground", name: "Ground Floor", front_setback_m: 2.5, back_setback_m: 2.5}
+  - {key: "1", name: "Floor 1", front_setback_m: 2.5, back_setback_m: 2.5}
+  - {key: "2", name: "Floor 2", front_setback_m: 2.5, back_setback_m: 2.5}
+  - {key: "3", name: "Floor 3", front_setback_m: 2.5, back_setback_m: 2.5}
+  - key: "4"
+    name: "Floor 4"
+    front_setback_m: 1.5     # ESTIMATE: the green glazed top floor stands a little behind the railing line
+    back_setback_m: 1.5      # [owner 2026-12-21] the back mirrors the front
+    atrium: false            # ESTIMATE: glazed top floor sits over the skylight level; set true if the void continues
+  # [project lead, 2026-12-17] the tall part on the LEFT (as seen from the roundabout) is the same building: 6 more floors above the mall.
+  # [owner photos 2026-12-18] its white corner column comes down to the street at the LEFT END of the front, and its
+  # glass front follows the same curve, flush with the gallery edge line: the tower glass rises straight from the top
+  # gallery's front edge and the downlit gallery ceilings run under it (photos 1 and 3, checked with tools/compare_sheet.py).
+  # ESTIMATE: ~23 m along the front (to x = 23 m), back wall at y = 27 m. Tower floors: no atrium, a narrow central
+  # corridor. Floor 10 is the lighter "crown" floor under the brown roof overhang.
+  - {key: "5", name: "Floor 5 (tower)", atrium: false, corridor: {layout: central, width_m: 3}, clip_box: [-5, -5, 23, 27]}
+  - {key: "6", name: "Floor 6 (tower)", atrium: false, corridor: {layout: central, width_m: 3}, clip_box: [-5, -5, 23, 27]}
+  - {key: "7", name: "Floor 7 (tower)", atrium: false, corridor: {layout: central, width_m: 3}, clip_box: [-5, -5, 23, 27]}
+  - {key: "8", name: "Floor 8 (tower)", atrium: false, corridor: {layout: central, width_m: 3}, clip_box: [-5, -5, 23, 27]}
+  - {key: "9", name: "Floor 9 (tower)", atrium: false, corridor: {layout: central, width_m: 3}, clip_box: [-5, -5, 23, 27]}
+  - {key: "10", name: "Floor 10 (tower)", atrium: false, corridor: {layout: central, width_m: 3}, clip_box: [-5, -5, 23, 27]}

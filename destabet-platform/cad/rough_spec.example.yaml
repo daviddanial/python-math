@@ -1,0 +1,36 @@
+# EXAMPLE rough spec for DESTABET (no AutoCAD). Copy to cad/rough_spec.yaml or generate a fresh one with
+#   scripts/build_3d.sh --rough-init 40 20
+# Every value here is an ESTIMATE — replace with the owner's numbers. The 3D model will say "approximate layout".
+building: destabet
+footprint: {width_m: 40, depth_m: 20}     # outside size; width = street/front side (south), depth = front to back
+floor_to_floor_m: 3.6                      # one storey; count windows/rows in the photo
+slab_thickness_m: 0.25
+unit_height_m: 3.0
+corridor: {layout: central, width_m: 4}    # central = shops on both sides | front = gallery on the street side | back | none
+
+facade_photos:                              # optional; remove the list item if you have no photo
+  - {file: photos/front.jpg, facing: south, corners: [[412, 180], [3610, 95], [3700, 2890], [380, 2950]]}
+
+floors:
+  - key: "ground"                          # must match the floor keys in the app (ground, 1, 2, ... b1 for basement)
+    name: "Ground Floor"
+    units:
+      - {number: "003", area_m2: 30}
+      - {number: "004", area_m2: 80}       # the big shop
+      - {number: "005", area_m2: 25}
+      - {number: "006", area_m2: 45, side: back}
+      - {number: "007", width_m: 6, side: back}   # shop-front width instead of area
+  - key: "1"
+    name: "Floor 1"
+    units: ["101", "102", "106"]           # plain list = equal sizes
+  - key: "2"
+    name: "Floor 2"
+    footprint: {width_m: 36, depth_m: 20, offset_x_m: 2}   # upper floor set back 2 m each side
+    units: ["201", "203", "204", {number: "208", area_m2: 60}]
+  - key: "3"
+    name: "Floor 3"
+    corridor: {layout: front, width_m: 3}  # per-floor override
+    units: ["301"]
+  - key: "4"
+    name: "Floor 4"
+    units: []                              # floor exists, no rentable units yet

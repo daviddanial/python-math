@@ -1,0 +1,24 @@
+name: destabet_mobile
+description: Desta bet field app — 3D building, rent collection, parking.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.10.0
+  flutter: ">=3.38.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  model_viewer_plus: ^1.10.0
+  webview_flutter: ^4.11.0
+  http: ^1.2.0
+  shared_preferences: ^2.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

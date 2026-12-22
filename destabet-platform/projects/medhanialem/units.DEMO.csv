@@ -1,0 +1,154 @@
+floor_key,floor_name,unit_number,size_m2,rent_gross
+ground,Ground Floor,G01,58,60000
+ground,Ground Floor,G02,58,60000
+ground,Ground Floor,G03,58,60000
+ground,Ground Floor,G04,58,60000
+ground,Ground Floor,G05,58,60000
+ground,Ground Floor,G06,58,60000
+ground,Ground Floor,G07,58,60000
+ground,Ground Floor,G08,58,60000
+ground,Ground Floor,G09,58,60000
+ground,Ground Floor,G10,58,60000
+ground,Ground Floor,G11,58,60000
+ground,Ground Floor,G12,58,60000
+ground,Ground Floor,G13,58,60000
+ground,Ground Floor,G14,58,60000
+ground,Ground Floor,G15,58,60000
+ground,Ground Floor,G16,58,60000
+ground,Ground Floor,G17,58,60000
+ground,Ground Floor,G18,58,60000
+ground,Ground Floor,G19,58,60000
+ground,Ground Floor,G20,58,60000
+ground,Ground Floor,G21,58,60000
+ground,Ground Floor,G22,58,60000
+ground,Ground Floor,G23,58,60000
+ground,Ground Floor,G24,58,60000
+ground,Ground Floor,G25,58,60000
+ground,Ground Floor,G26,58,60000
+1,Floor 1,101,58,35000
+1,Floor 1,102,58,35000
+1,Floor 1,103,58,35000
+1,Floor 1,104,58,35000
+1,Floor 1,105,58,35000
+1,Floor 1,106,58,35000
+1,Floor 1,107,58,35000
+1,Floor 1,108,58,35000
+1,Floor 1,109,58,35000
+1,Floor 1,110,58,35000
+1,Floor 1,111,58,35000
+1,Floor 1,112,58,35000
+1,Floor 1,113,58,35000
+1,Floor 1,114,58,35000
+1,Floor 1,115,58,35000
+1,Floor 1,116,58,35000
+1,Floor 1,117,58,35000
+1,Floor 1,118,58,35000
+1,Floor 1,119,58,35000
+1,Floor 1,120,58,35000
+1,Floor 1,121,58,35000
+1,Floor 1,122,58,35000
+1,Floor 1,123,58,35000
+1,Floor 1,124,58,35000
+1,Floor 1,125,58,35000
+1,Floor 1,126,58,35000
+2,Floor 2,201,58,30000
+2,Floor 2,202,58,30000
+2,Floor 2,203,58,30000
+2,Floor 2,204,58,30000
+2,Floor 2,205,58,30000
+2,Floor 2,206,58,30000
+2,Floor 2,207,58,30000
+2,Floor 2,208,58,30000
+2,Floor 2,209,58,30000
+2,Floor 2,210,58,30000
+2,Floor 2,211,58,30000
+2,Floor 2,212,58,30000
+2,Floor 2,213,58,30000
+2,Floor 2,214,58,30000
+2,Floor 2,215,58,30000
+2,Floor 2,216,58,30000
+2,Floor 2,217,58,30000
+2,Floor 2,218,58,30000
+2,Floor 2,219,58,30000
+2,Floor 2,220,58,30000
+2,Floor 2,221,58,30000
+2,Floor 2,222,58,30000
+2,Floor 2,223,58,30000
+2,Floor 2,224,58,30000
+2,Floor 2,225,58,30000
+2,Floor 2,226,58,30000
+3,Floor 3,301,58,25000
+3,Floor 3,302,58,25000
+3,Floor 3,303,58,25000
+3,Floor 3,304,58,25000
+3,Floor 3,305,58,25000
+3,Floor 3,306,58,25000
+3,Floor 3,307,58,25000
+3,Floor 3,308,58,25000
+3,Floor 3,309,58,25000
+3,Floor 3,310,58,25000
+3,Floor 3,311,58,25000
+3,Floor 3,312,58,25000
+3,Floor 3,313,58,25000
+3,Floor 3,314,58,25000
+3,Floor 3,315,58,25000
+3,Floor 3,316,58,25000
+3,Floor 3,317,58,25000
+3,Floor 3,318,58,25000
+3,Floor 3,319,58,25000
+3,Floor 3,320,58,25000
+3,Floor 3,321,58,25000
+3,Floor 3,322,58,25000
+3,Floor 3,323,58,25000
+3,Floor 3,324,58,25000
+3,Floor 3,325,58,25000
+3,Floor 3,326,58,25000
+4,Floor 4,401,115,40000
+4,Floor 4,402,115,40000
+4,Floor 4,403,115,40000
+4,Floor 4,404,115,40000
+4,Floor 4,405,115,40000
+4,Floor 4,406,115,40000
+4,Floor 4,407,115,40000
+4,Floor 4,408,115,40000
+4,Floor 4,409,115,40000
+4,Floor 4,410,115,40000
+4,Floor 4,411,115,40000
+4,Floor 4,412,115,40000
+4,Floor 4,413,115,40000
+5,Floor 5 (tower),501,60,30000
+5,Floor 5 (tower),502,60,30000
+5,Floor 5 (tower),503,60,30000
+5,Floor 5 (tower),504,60,30000
+5,Floor 5 (tower),505,60,30000
+5,Floor 5 (tower),506,60,30000
+6,Floor 6 (tower),601,60,30000
+6,Floor 6 (tower),602,60,30000
+6,Floor 6 (tower),603,60,30000
+6,Floor 6 (tower),604,60,30000
+6,Floor 6 (tower),605,60,30000
+6,Floor 6 (tower),606,60,30000
+7,Floor 7 (tower),701,60,30000
+7,Floor 7 (tower),702,60,30000
+7,Floor 7 (tower),703,60,30000
+7,Floor 7 (tower),704,60,30000
+7,Floor 7 (tower),705,60,30000
+7,Floor 7 (tower),706,60,30000
+8,Floor 8 (tower),801,60,30000
+8,Floor 8 (tower),802,60,30000
+8,Floor 8 (tower),803,60,30000
+8,Floor 8 (tower),804,60,30000
+8,Floor 8 (tower),805,60,30000
+8,Floor 8 (tower),806,60,30000
+9,Floor 9 (tower),901,60,30000
+9,Floor 9 (tower),902,60,30000
+9,Floor 9 (tower),903,60,30000
+9,Floor 9 (tower),904,60,30000
+9,Floor 9 (tower),905,60,30000
+9,Floor 9 (tower),906,60,30000
+10,Floor 10 (tower),1001,60,30000
+10,Floor 10 (tower),1002,60,30000
+10,Floor 10 (tower),1003,60,30000
+10,Floor 10 (tower),1004,60,30000
+10,Floor 10 (tower),1005,60,30000
+10,Floor 10 (tower),1006,60,30000

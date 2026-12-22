@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+mobile
+blender
+cad/output
+3d-build
+*.blend1
