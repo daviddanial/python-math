@@ -8,11 +8,11 @@ Property, rent, bill, penalty and parking management for **Desta bet**, an Ethio
 | API | Node 22, TypeScript, Fastify (`api/`) |
 | Web | React, TypeScript, Vite, React Three Fiber (`web/`) |
 | Mobile | Flutter + model_viewer_plus (`mobile/`) |
-| 3D | AutoCAD DXF → Python (ezdxf) → Blender → glTF-Transform → GLB (`cad/`, `blender/`, `tools/`). **No AutoCAD?** Photo + rough sizes + room list → same pipeline (`cad/ROUGH_MODE.md`) · detailed facade from reference photos: parametric glass, bands, clickable shop fronts, galleries (`blender/FACADE_DETAIL.md`) |
+| 3D | AutoCAD DXF → Python (ezdxf) → Blender → glTF-Transform → GLB (`cad/`, `blender/`, `tools/`). **No AutoCAD?** Photo + rough sizes + room list → same pipeline (`cad/ROUGH_MODE.md`) · detailed facade from reference photos: parametric glass, bands, clickable shop fronts, galleries, main entrance, and the interior seen floor by floor (atrium, entrance alley) (`blender/FACADE_DETAIL.md`) |
 
 **Features:** admin dashboard with the 3D building · tenants, units, floors on phones as cards · late payers flagged (⚑ late now / paid late 2+ times) ·
 login page slideshow of 3 building photos · QR code for future tenants (free shops in 3D) · parking for tenants' cars (passes) and visitors (tariff, cash/telebirr) ·
-3D map editing for merged units, closed alleys and corridor shelves (`docs/MAP_EDITING.md`) · SMS rent reminders (`docs/SMS.md`) ·
+3D map editing in three jobs (merge shops, draw a new unit, remove from the map) with undo (`docs/MAP_EDITING.md`) · SMS rent reminders (`docs/SMS.md`) ·
 design picker for the next UI round (`design/ui-picker.html`).
 
 **Start here:**

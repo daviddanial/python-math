@@ -123,6 +123,11 @@ Example: `projects/medhanialem/rough_spec.draft.yaml` (5-level mall + 6 tower fl
 | `front: {path: [[x, y], …], smooth: true}` | top level | the street side: a run of consecutive `footprint.outline` points, left to right. With `smooth`, it becomes a smooth curve (Catmull-Rom = Bezier, `cad/front_curve.py`) |
 | `front_setback_m: 2.5` | per floor | the shop fronts stand this far behind the front (the gallery depth). Units are cut to the smaller shape; gallery slabs and railings are drawn by `blender/facade_kit.py`, not as units |
 | `clip_box: [x_min, y_min, x_max, y_max]` | per floor | keeps only this part of the outline, e.g. a tower over one end of the podium |
+| `back: {path, smooth}` / `back_setback_m` | top level / per floor | the back has galleries too (it mirrors the front): same as `front`, the back's outline points right to left |
+| `tip: {path, smooth: false}` / `tip_setback_m` | top level / per floor | a block at one end with flat walls and no gallery (its own facade in `facade_spec.yaml` `tip:`) |
+| `corridor.atrium_from_x_m`, `atrium_to_x_m`, `atrium_centre_y_m`, `atrium_round_ends` | top level | where the open void runs, and galleries that curve round its ends |
+| `entrance: {centre_x_m, width_m, floors: ["ground"]}` | top level | the main door: on those floors the street-side shop row leaves an **alley** from the shop fronts to the hall, `width_m` wide, centred at `x = centre_x_m`. The alley is common area; the row's shops get narrower, never fewer. The layout gets `floors[].entrance.alley`; the door and the alley's look come from `facade_spec.yaml` `entrance:` |
+| `draft_revision: N` | top level | in a project's `rough_spec.draft.yaml`: raise it when the draft changes, so `scripts/project.sh <name> model` makes `rough_spec.yaml` from the draft again (old one kept as `.bak`) |
 
 Each unit row is spread over the length that is really inside the (curved, set-back) outline, so end units are not pushed off the curve.
 The detailed facade (curtain wall, bands, shop fronts, galleries, roof) is a second step: `blender/FACADE_DETAIL.md`.
