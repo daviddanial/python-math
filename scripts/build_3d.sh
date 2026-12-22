@@ -101,7 +101,7 @@ fi
 if [ -n "${FACADE_SPEC:-}" ] && [ "$FACADE_SPEC" != none ]; then
   step "4b/8 Blender: architectural facade from $FACADE_SPEC (glass, aluminium, shop fronts, galleries, roof) + interior"
   BL="$OUT/${BUILDING}.blend"
-  # interior_kit.py: atrium railings, columns, glass vault, marble corridors (only when the spec has `interior:`)
+  # interior_kit.py: atrium railings, columns, glass vault, marble corridors, entrance alley (when the spec has `interior:`)
   if [ -n "${BLENDER_PY:-}" ]; then
     "$BLENDER_PY" blender/facade_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "$BLENDER_PY" blender/interior_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"

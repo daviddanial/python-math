@@ -7,6 +7,9 @@
 # This file is a TEMPLATE: it has no units. Make the real spec from the units in the database with
 #   scripts/build_3d.sh --rough-init projects/medhanialem/rough_spec.draft.yaml projects/medhanialem/rough_spec.yaml
 building: medhanialem
+# Raise draft_revision whenever this draft changes: scripts/project.sh <name> model then makes rough_spec.yaml from the
+# draft again (old one kept as rough_spec.yaml.bak) instead of from an out-of-date rough_spec.yaml.
+draft_revision: 4            # 4 = main entrance + alley (2026-12-22); 3 = tip, back, atrium (2026-12-21)
 
 footprint:
   # Outline of the ground floor = the whole 5-level mall podium. The 6 tower floors (5-10) have their own, smaller outline below.
@@ -38,6 +41,15 @@ tip:
 back:
   path: [[63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]]
   smooth: true
+
+# [owner photos 2026-12-22] the main door is on the front, on the left part under the tower (floors 6-10), at the
+# right end of the tower glass; behind it a straight alley through the ground-floor shops to the hall. The alley is
+# common area: the street-side shops of that floor are made narrower, not fewer. The door itself (steps, glass box
+# over it, granite) and the alley's look are in facade_spec.yaml `entrance:`.
+entrance:
+  centre_x_m: 19.5           # ESTIMATE: under the tower, right of its middle (photo: tower glass on the left of the door)
+  width_m: 6.0               # ESTIMATE from the alley photo: two rows of lamps and glass kiosks between the shop fronts
+  floors: ["ground"]
 
 floor_to_floor_m: 3.8        # ESTIMATE: storeys look slightly taller than 3.5 m on the facade photos
 slab_thickness_m: 0.3

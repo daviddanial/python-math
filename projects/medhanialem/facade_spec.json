@@ -596,6 +596,122 @@
    }
   }
  },
+ "entrance": {
+  "recess": {
+   "v": 1.5,
+   "src": "PHOTO",
+   "note": "the door glass stands this far behind the shop-front line, between the piers"
+  },
+  "steps": {
+   "v": 3,
+   "src": "PHOTO",
+   "note": "photo 1 shows ~5 steps; here the walk is only one slab (0.3 m) above the street, so 3 low ones"
+  },
+  "step_tread": {
+   "v": 0.5,
+   "src": "ASSUMED"
+  },
+  "step_overhang": {
+   "v": 1.0,
+   "src": "PHOTO",
+   "note": "the steps run past the piers on both sides"
+  },
+  "door_width": {
+   "v": 2.4,
+   "src": "PHOTO",
+   "note": "double glass door in the middle bay"
+  },
+  "door_height": {
+   "v": 2.6,
+   "src": "PHOTO",
+   "note": "transom line across the whole glass front at the door head"
+  },
+  "pier_width": {
+   "v": 0.9,
+   "src": "PHOTO",
+   "note": "grey speckled granite (texture drawn here, not the photo)"
+  },
+  "column_diameter": {
+   "v": 0.6,
+   "src": "PHOTO",
+   "note": "round polished granite column at the right corner"
+  },
+  "lamp_diameter": {
+   "v": 0.5,
+   "src": "PHOTO",
+   "note": "white dome lamp hung under the soffit in front of the door"
+  },
+  "canopy": {
+   "floors": {
+    "v": [
+     "1"
+    ],
+    "src": "PHOTO",
+    "note": "the teal glass box over the door covers the first-floor gallery"
+   },
+   "projection": {
+    "v": 0.6,
+    "src": "PHOTO",
+    "note": "stands out past the gallery railing line"
+   },
+   "panel_width": {
+    "v": 1.5,
+    "src": "PHOTO"
+   }
+  },
+  "alley": {
+   "floor_tile": {
+    "v": 0.9,
+    "src": "PHOTO",
+    "note": "black and white squares, the grid along the alley"
+   },
+   "ceiling_height": {
+    "v": 3.4,
+    "src": "PHOTO",
+    "note": "flat white ceiling"
+   },
+   "lamp_rows": {
+    "v": 2,
+    "src": "PHOTO"
+   },
+   "lamp_spacing": {
+    "v": 3.0,
+    "src": "PHOTO"
+   },
+   "lamp_drop": {
+    "v": 0.8,
+    "src": "PHOTO",
+    "note": "from the square ceiling box to the lamp"
+   },
+   "lamp_colours": {
+    "v": [
+     "#f39a2b",
+     "#efe2a0"
+    ],
+    "src": "PHOTO",
+    "note": "amber and pale yellow domes, alternating"
+   },
+   "kiosks": {
+    "v": 2,
+    "src": "PHOTO",
+    "note": "freestanding glass display cases in the middle"
+   },
+   "wall_panel": {
+    "v": "right",
+    "src": "PHOTO",
+    "note": "big panel high on the right-hand wall near the door: BLANK"
+   },
+   "wall_panel_length": {
+    "v": 3.6,
+    "src": "PHOTO"
+   },
+   "end_sign": {
+    "v": true,
+    "src": "PHOTO",
+    "note": "a band hanging across the end of the alley where it opens into the hall: BLANK"
+   }
+  }
+ },
  "interior": {
   "railing_height": {
    "v": 1.05,
@@ -743,6 +859,35 @@
    "v": "#2d2a28",
    "src": "PHOTO",
    "note": "dark steel fire-escape cage"
+  },
+  "granite_black": {
+   "v": "#16171a",
+   "src": "PHOTO",
+   "note": "polished black granite steps at the main door"
+  },
+  "granite_grey": {
+   "v": "#8e8a84",
+   "src": "PHOTO",
+   "note": "grey speckled granite piers each side of the door"
+  },
+  "granite_column": {
+   "v": "#77716b",
+   "src": "PHOTO",
+   "note": "round polished granite column, warmer grey"
+  },
+  "soffit_white": {
+   "v": "#f0f0ec",
+   "src": "PHOTO",
+   "note": "white soffit under the glass box over the door"
+  },
+  "alley_black": {
+   "v": "#101113",
+   "src": "PHOTO",
+   "note": "checkerboard floor of the entrance alley"
+  },
+  "alley_white": {
+   "v": "#eeede9",
+   "src": "PHOTO"
   }
  }
 }

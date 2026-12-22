@@ -11,3 +11,4 @@ projects/*/photos/*.jpg
 projects/*/photos/*.jpeg
 projects/*/photos/*.png
 projects/*/.env
+projects/*/rough_spec.yaml.bak
