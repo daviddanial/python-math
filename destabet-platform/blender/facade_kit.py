@@ -12,6 +12,8 @@ What it makes (names are what three.js and the app see):
   SHOP_<FLOOR>_<nn>       one object per shop front, child of FLR_<key>, extras kind=shopfront + unit_number:
                           clicking it selects that unit in the app. SIGN_SHOP_<FLOOR>_<nn> = its blank sign board
                           (give it its own material + image to show a real sign: no invented brand text here).
+  SHELL_Entrance_*        the main door (spec `entrance:`) where the layout has floors[].entrance.alley: steps,
+                          granite piers and round column, recessed glass front with a double door, glass box over it
   REF_FACADE_GUIDES       the front as an editable Bezier curve (never exported)
 Repeated parts are generated (one object per family, few materials) to keep draw calls low in three.js;
 the corner column is one row of panels + an Array modifier, aluminium parts carry a Bevel modifier.
@@ -219,6 +221,145 @@ class Geo:
         return ob
 
 
+def s_on(path, p):
+    """Arc length along `path` of the point nearest to p."""
+    best, s_best, acc = 1e18, 0.0, 0.0
+    for i in range(len(path) - 1):
+        a, b = path[i], path[i + 1]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L = math.hypot(dx, dy) or 1e-12
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (L * L)))
+        d = math.dist(p, (a[0] + dx * t, a[1] + dy * t))
+        if d < best:
+            best, s_best = d, acc + t * L
+        acc += L
+    return s_best
+
+
+def cut_runs(path, cuts, min_len=0.2):
+    """`path` without the arc-length intervals in `cuts`: the pieces left, in order."""
+    L, out, s = length(path), [], 0.0
+    for a, b in sorted((max(0.0, a), min(L, b)) for a, b in cuts if b > a):
+        if a - s > min_len:
+            out.append(sub_path(path, s, a))
+        s = max(s, b)
+    if L - s > min_len:
+        out.append(sub_path(path, s, L))
+    return out
+
+
+def clip_x(pts, x_lim, keep_below):
+    """Clip a flat polygon (3D points) to x <= x_lim (keep_below) or x >= x_lim (Sutherland-Hodgman, one plane)."""
+    f = (lambda q: x_lim - q[0]) if keep_below else (lambda q: q[0] - x_lim)
+    out = []
+    for i, cur in enumerate(pts):
+        prev = pts[i - 1]
+        fc, fp = f(cur), f(prev)
+        if fc >= 0:
+            if fp < 0:
+                t = fp / (fp - fc)
+                out.append(tuple(prev[j] + (cur[j] - prev[j]) * t for j in range(3)))
+            out.append(cur)
+        elif fp >= 0:
+            t = fp / (fp - fc)
+            out.append(tuple(prev[j] + (cur[j] - prev[j]) * t for j in range(3)))
+    return out if len(out) >= 3 else []
+
+
+def beam(g, p0, p1, w, m):
+    """Square bar of width w from p0 to p1 (any direction)."""
+    from mathutils import Vector
+    a, b = Vector(p0), Vector(p1)
+    d = b - a
+    if d.length < 1e-6:
+        return
+    t = d.normalized()
+    up = Vector((0, 0, 1)) if abs(t.z) < 0.9 else Vector((1, 0, 0))
+    u = t.cross(up).normalized() * (w / 2)
+    v = t.cross(u).normalized() * (w / 2)
+    cs = (-u - v, u - v, u + v, -u + v)
+    v0 = [g.bm.verts.new(a + c) for c in cs]
+    v1 = [g.bm.verts.new(b + c) for c in cs]
+    i = g.mi(m)
+    for k in range(4):
+        g.bm.faces.new([v0[k], v0[(k + 1) % 4], v1[(k + 1) % 4], v1[k]]).material_index = i
+    g.bm.faces.new(v0[::-1]).material_index = i
+    g.bm.faces.new(v1).material_index = i
+    g.tris += 12
+
+
+def cylinder(g, c, r, z0, z1, m, seg=24, cap_top=False):
+    """Round column: sides (and an optional top), facing out."""
+    ring = [(c[0] + r * math.cos(2 * math.pi * i / seg), c[1] + r * math.sin(2 * math.pi * i / seg)) for i in range(seg)]
+    for i in range(seg):
+        a, b = ring[i], ring[(i + 1) % seg]
+        g.face([(*a, z0), (*b, z0), (*b, z1), (*a, z1)], m)
+    if cap_top:
+        g.face([(*q, z1) for q in ring], m)
+
+
+def dome(g, c, r, h, z_rim, m_shade, m_lamp, seg=14, rings=4):
+    """Dome lamp shade (open at the bottom, rim at z_rim) with a glowing disc in the rim."""
+    pts = []
+    for j in range(rings + 1):          # from the rim (j = 0) up to the top
+        ph = (math.pi / 2) * j / rings
+        rr = max(0.04, r * math.cos(ph))
+        pts.append([(c[0] + rr * math.cos(2 * math.pi * i / seg), c[1] + rr * math.sin(2 * math.pi * i / seg),
+                     z_rim + h * math.sin(ph)) for i in range(seg)])
+    for j in range(rings):
+        lo, hi = pts[j], pts[j + 1]
+        for i in range(seg):
+            g.face([lo[i], lo[(i + 1) % seg], hi[(i + 1) % seg], hi[i]], m_shade)
+    g.face(pts[-1], m_shade)
+    g.face([(q[0], q[1], z_rim + 0.01) for q in pts[0]][::-1], m_lamp)
+
+
+def smooth_shade(ob):
+    ob.data.polygons.foreach_set("use_smooth", [True] * len(ob.data.polygons))
+
+
+def box_uv(ob, tile):
+    """Box-projected UVs in world metres (one texture tile = `tile` m), for drawn textures on stone."""
+    me = ob.data
+    uvl = me.uv_layers.get("UVMap") or me.uv_layers.new(name="UVMap")
+    wm = ob.matrix_world
+    for poly in me.polygons:
+        nx, ny, nz = (abs(c) for c in poly.normal)
+        for li in poly.loop_indices:
+            w = wm @ me.vertices[me.loops[li].vertex_index].co
+            uv = (w.x, w.y) if nz >= max(nx, ny) else (w.y, w.z) if nx >= ny else (w.x, w.z)
+            uvl.data[li].uv = (uv[0] / tile, uv[1] / tile)
+
+
+def speckle_texture(name, base, dark, light, px=96, seed=7):
+    """Speckled granite (one tile), drawn here: no photo is used. A few greys only, so the PNG stays small."""
+    import random
+    img = bpy.data.images.get(name)
+    if img is None:
+        img = bpy.data.images.new(name, px, px, alpha=False)
+    rnd = random.Random(seed)
+    srgb = lambda h: tuple(int(h.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    b, d, l = srgb(base), srgb(dark), srgb(light)
+    mid = tuple((x + y) / 2 for x, y in zip(b, d))
+    data = []
+    for _ in range(px * px):
+        r = rnd.random()
+        c = d if r < 0.13 else mid if r < 0.3 else l if r > 0.93 else b
+        data += [*c, 1.0]
+    img.pixels = data
+    img.file_format = "PNG"
+    img.pack()
+    return img
+
+
+def textured(m, img):
+    nt = m.node_tree
+    tex = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None) or nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    nt.links.new(tex.outputs["Color"], nt.nodes.get("Principled BSDF").inputs["Base Color"])
+    return m
+
+
 def bevel(ob, width):
     md = ob.modifiers.new("Bevel", "BEVEL")
     md.width, md.segments, md.limit_method = width, 2, "ANGLE"
@@ -371,8 +512,8 @@ def main():
         c = bpy.data.collections.new(f"{KIT}_{name}")
         root.children.link(c)
         return c
-    C_TG, C_TA, C_SH, C_GA, C_RF, C_PW = (coll(n) for n in ("Tower_Glass", "Tower_Aluminium", "Shopfronts",
-                                                            "Galleries", "Roof", "Podium_Walls"))
+    C_TG, C_TA, C_SH, C_GA, C_RF, C_PW, C_EN = (coll(n) for n in ("Tower_Glass", "Tower_Aluminium", "Shopfronts",
+                                                                  "Galleries", "Roof", "Podium_Walls", "Entrance"))
     bld = next(o for o in bpy.data.objects if o.name.startswith("BLD_"))
     flr = {o.get("floor_key"): o for o in bpy.data.objects if o.name.startswith("FLR_")}
     TAG = {"facade_kit": 1}
@@ -414,6 +555,12 @@ def main():
         "win_glass": material("MAT_WINDOW_GLASS", M("window_glass", "#22333a"), 0.5, 0.08),
         "crown_glass": material("MAT_CROWN_GLASS", M("crown_glass", "#4f9e86"), 0.5, 0.06, 0.85),
         "stair": material("MAT_FIRE_STAIR_STEEL", M("fire_stair", "#2d2a28"), 0.7, 0.45),
+        # owner photos 2026-12-22: the main entrance
+        "granite_black": material("MAT_GRANITE_BLACK", M("granite_black", "#16171a"), 0.0, 0.16),
+        "granite_grey": material("MAT_GRANITE_GREY", M("granite_grey", "#8e8a84"), 0.0, 0.32),
+        "granite_round": material("MAT_GRANITE_POLISHED", M("granite_column", "#77716b"), 0.0, 0.12),
+        "soffit_white": material("MAT_SOFFIT_WHITE", M("soffit_white", "#f0f0ec"), 0.0, 0.6),
+        "lamp_white": material("MAT_LAMP_WHITE", "#f3f2ee", 0.0, 0.3, emission=0.6),
     }
 
     # ======================================================== PODIUM ====================================================
@@ -449,6 +596,157 @@ def main():
     railing_floors = [str(x) for x in P("railing_floors", [])]
     glazed_floors = [str(x) for x in P("glazed_floors", [])]
 
+    # ---- main entrance (owner photos 2026-12-22): where the layout's alley meets the street front (rough_to_layout
+    # `entrance:`), the ground-floor shop front gives way to a door; the look is spec `entrance:`
+    E = S.sub("entrance")
+    ent_floor = next((f for f in layout["floors"] if f.get("entrance")), None)
+    alley = [tuple(q) for q in ent_floor["entrance"]["alley"]] if ent_floor else None
+    ent_key = ent_floor["key"] if ent_floor else None
+    ax0 = ax1 = None
+    if ent_floor:
+        cx_, aw_ = float(ent_floor["entrance"]["centre_x_m"]), float(ent_floor["entrance"]["width_m"])
+        ax0, ax1 = cx_ - aw_ / 2, cx_ + aw_ / 2
+    ENT = "__entrance__"
+    canopy_floors = [str(x) for x in (E.sub("canopy")("floors", ["1"]) or [])] if alley else []
+    if alley:
+        stone_img = speckle_texture("TEX_GRANITE_GREY", M("granite_grey", "#8e8a84"), "#5d5a56", "#c9c5be")
+        textured(mat["granite_grey"], stone_img)
+        textured(mat["granite_round"], speckle_texture("TEX_GRANITE_POLISHED", M("granite_column", "#77716b"),
+                                                       "#3f3b38", "#b3aca4", seed=11))
+
+    def build_entrance(R, nR, Sh, span):
+        """The main door (photo 1 of 2026-12-22): black granite steps up from the street with glass handrails on
+        steel posts, a glass front set back behind grey granite piers with a double glass door in the middle, a round
+        polished granite column at its right corner, and a teal glass box over it whose white soffit carries a white
+        dome lamp. Returns where the gallery railings and slab edges must stop (arc lengths on R, per floor)."""
+        es0, es1 = span
+        r0, r1 = sorted((s_on(R, point_at(Sh, es0)[0]), s_on(R, point_at(Sh, es1)[0])))
+        recess, n_steps = float(E("recess", 1.5)), max(1, int(E("steps", 3)))
+        tread, ov = float(E("step_tread", 0.5)), float(E("step_overhang", 1.0))
+        dw, dh = float(E("door_width", 2.4)), float(E("door_height", 2.6))
+        pier_w, col_r = float(E("pier_width", 0.9)), float(E("column_diameter", 0.6)) / 2
+        CN = E.sub("canopy")
+        proj, cpw = float(CN("projection", 0.6)), float(CN("panel_width", 1.5))
+        lamp_r = float(E("lamp_diameter", 0.5)) / 2
+        z1 = elev.get("1", ftf)
+        z_s = z1 + st - edge_h                     # soffit: level with the bottom of the floor-1 gallery edge band
+        sh_d = -setback + 0.15                     # shop glass line, measured from R (outward +)
+        land = st + 0.06                           # top of the granite landing in front of the door
+        st_g, fr_g, gl_g, lp_g, col_g = Geo(), Geo(), Geo(), Geo(), Geo()
+        # -- granite landing (porch + walk in front of the door) and the steps down to the street
+        Rw = sub_path(R, r0 - ov, r1 + ov)
+        nRw = miter_normals(Rw)
+        st_g.solid(Rw, nRw, sh_d, 0.1, 0.0, land, mat["granite_black"])
+        Rp_ = sub_path(R, r0, r1)
+        st_g.solid(Rp_, miter_normals(Rp_), sh_d - recess, sh_d + 0.02, 0.0, land, mat["granite_black"])
+        for i in range(1, n_steps):
+            st_g.solid(Rw, nRw, 0.1 + (i - 1) * tread, 0.1 + i * tread, 0.0, land * (n_steps - i) / n_steps,
+                       mat["granite_black"])
+        d_bot = 0.1 + (n_steps - 1) * tread
+        # -- glass handrails on steel posts down both sides of the steps
+        for s_side in (r0 - ov + 0.12, r1 + ov - 0.12):
+            p, t = point_at(R, s_side)
+            N = (t[1], -t[0])
+            P = lambda d, z: (p[0] + N[0] * d, p[1] + N[1] * d, z)
+            za, zb = land, 0.0
+            da, db = -0.18, max(0.3, d_bot - 0.12)
+            for d_, z_ in ((da, za), (db, zb)):
+                fr_g.box((p[0] + N[0] * d_, p[1] + N[1] * d_), N, (-t[0], -t[1]), -0.03, 0.03, -0.03, 0.03, z_, z_ + rh, mat["steel"])
+            gl_g.face([P(da, za + 0.1), P(db, zb + 0.1), P(db, zb + rh - 0.08), P(da, za + rh - 0.08)], mat["rail_glass"])
+            beam(fr_g, P(da, za + rh), P(db, zb + rh), 0.06, mat["steel"])
+        # -- the glass front, set back behind the piers, with a double door in the middle
+        Shs = sub_path(Sh, es0, es1)
+        Rec = offset(Shs, miter_normals(Shs), -recess)
+        LRec = length(Rec)
+        c0, c1 = LRec / 2 - dw / 2, LRec / 2 + dw / 2
+        cuts = sorted(set([round(c, 4) for c in divide(pier_w / 2, c0, 1.6) + divide(c1, LRec - pier_w / 2, 1.6)]))
+        for i in range(len(cuts) - 1):
+            a, b = cuts[i], cuts[i + 1]
+            O, U, N, L = chord(Rec, a, b)
+            fr_g.box(O, U, N, 0, 0.07, -0.05, 0.05, st, z_s, mat["frame"])                       # mullion
+            for zz0, zz1 in ((st, st + 0.1), (st + dh, st + dh + 0.08), (z_s - 0.08, z_s)):    # rails
+                fr_g.box(O, U, N, 0.07, L, -0.04, 0.04, zz0, zz1, mat["frame"])
+            gl_g.quad(O, U, N, 0.07, L, 0.0, st + dh + 0.08, z_s - 0.08, mat["shop_glass"])       # glass over the door line
+            if abs(a - c0) < 1e-3:                                                                 # the double door
+                for l0, l1 in ((0.07, L / 2), (L / 2, L)):
+                    for u0, u1, zz0, zz1 in ((l0, l0 + 0.07, st, st + dh), (l1 - 0.07, l1, st, st + dh),
+                                             (l0, l1, st + 0.1, st + 0.22), (l0, l1, st + dh - 0.08, st + dh)):
+                        fr_g.box(O, U, N, u0, u1, -0.07, -0.01, zz0, zz1, mat["frame"])
+                    gl_g.quad(O, U, N, l0 + 0.07, l1 - 0.07, -0.04, st + 0.22, st + dh - 0.08, mat["shop_glass"])
+                for hu in (L / 2 - 0.16, L / 2 + 0.12):                                            # pull handles
+                    fr_g.box(O, U, N, hu, hu + 0.04, 0.0, 0.07, st + 0.9, st + 1.6, mat["steel"])
+            else:
+                gl_g.quad(O, U, N, 0.07, L, 0.0, st + 0.1, st + dh, mat["shop_glass"])
+        O, U, N, L = chord(Rec, cuts[-2], cuts[-1])
+        fr_g.box(O, U, N, L - 0.07, L, -0.05, 0.05, st, z_s, mat["frame"])
+        # -- grey granite piers each side of the glass, as deep as the recess (they make its side walls)
+        for es in (es0, es1):
+            p, t = point_at(Sh, es)
+            col_g.box(p, t, (t[1], -t[0]), -pier_w / 2, pier_w / 2, -recess - 0.1, 0.3, st, z_s, mat["granite_grey"])
+        # -- round polished granite column at the right corner, in the gallery just inside the railing line
+        p, t = point_at(R, r1 + pier_w / 2 + col_r + 0.25)
+        N = (t[1], -t[0])
+        cyl = Geo()
+        cylinder(cyl, (p[0] - N[0] * (col_r + 0.3), p[1] - N[1] * (col_r + 0.3)), col_r, st, z1, mat["granite_round"])
+        # -- white soffit over the porch and under the glass box, with the dome lamp in front of the door
+        Rc = sub_path(R, r0 - pier_w / 2, r1 + pier_w / 2)
+        nRc = miter_normals(Rc)
+        fr_g.strip_h(Rc, nRc, sh_d - recess, proj, z_s, mat["soffit_white"], up=False)
+        pm, tm = point_at(Sh, (es0 + es1) / 2)
+        Nm = (tm[1], -tm[0])
+        lc = (pm[0] - Nm[0] * recess * 0.45, pm[1] - Nm[1] * recess * 0.45)
+        z_lamp = z_s - 0.85
+        beam(lp_g, (*lc, z_s), (*lc, z_lamp + lamp_r * 0.9), 0.025, mat["steel"])
+        dome(lp_g, lc, lamp_r, lamp_r * 0.9, z_lamp, mat["lamp_white"], mat["downlight"])
+        # -- the glass box over the door (floor 1): teal glass in dark frames, out past the railing line
+        cb_g, cg_g = Geo(), Geo()
+        for k in canopy_floors:
+            if k not in elev:
+                continue
+            nxt = [e for e in sorted(elev.values()) if e > elev[k] + 0.1]
+            zb, zt = z_s if k == "1" else elev[k] + st - edge_h, (nxt[0] if nxt else elev[k] + ftf) + st - edge_h
+            Rf = offset(Rc, nRc, proj)
+            LRf = length(Rf)
+            zrow = [zb, zb + 0.9, zt]
+            for c_ in divide(0.0, LRf, cpw)[:-1]:
+                O, U, N, L = chord(Rf, c_, c_ + LRf / max(1, round(LRf / cpw)))
+                cb_g.box(O, U, N, -0.04, 0.04, -0.06, 0.04, zb, zt, mat["frame"])
+                for zz in zrow:
+                    cb_g.box(O, U, N, 0.04, L, -0.05, 0.03, zz - 0.04, zz + 0.04, mat["frame"])
+                cg_g.quad(O, U, N, 0.04, L, 0.0, zb + 0.04, zt - 0.04, mat["cw"])
+            O, U, N, L = chord(Rf, LRf - 0.1, LRf)
+            cb_g.box(O, U, N, L - 0.04, L + 0.04, -0.06, 0.04, zb, zt, mat["frame"])
+            for i_end, s_end in ((0, 0.0), (1, length(Rc))):         # the two side faces of the box
+                p, t = point_at(Rc, s_end)
+                N = (t[1], -t[0])
+                a_ = (p[0] - N[0] * 0.05, p[1] - N[1] * 0.05)
+                b_ = (p[0] + N[0] * proj, p[1] + N[1] * proj)
+                O, U, Nn, L = frame(a_, b_) if i_end == 0 else frame(b_, a_)
+                cg_g.quad(O, U, Nn, 0.0, L, 0.0, zb + 0.04, zt - 0.04, mat["cw"])
+                for zz in zrow:
+                    cb_g.box(O, U, Nn, 0.0, L, -0.04, 0.04, zz - 0.04, zz + 0.04, mat["frame"])
+            cb_g.strip_h(Rc, nRc, 0.15, proj, zt, mat["white"])     # flat white top, past the floor-2 edge band
+        st_g.build("SHELL_Entrance_Steps", bld, C_EN, SH)
+        ob = col_g.build("SHELL_Entrance_Piers", bld, C_EN, SH)
+        box_uv(ob, 0.8)
+        ob = cyl.build("SHELL_Entrance_Column", bld, C_EN, SH, weld=True)
+        smooth_shade(ob)
+        box_uv(ob, 0.8)
+        fr_g.build("SHELL_Entrance_Frames", bld, C_EN, SH)
+        gl_g.build("SHELL_Entrance_Glass", bld, C_EN, SH)
+        ob = lp_g.build("SHELL_Entrance_Lamp", bld, C_EN, SH, weld=True)
+        smooth_shade(ob)
+        if cg_g.tris:
+            cb_g.build("SHELL_Entrance_CanopyFrames", bld, C_EN, SH)
+            cg_g.build("SHELL_Entrance_CanopyGlass", bld, C_EN, SH)
+        else:
+            cb_g.bm.free()
+            cg_g.bm.free()
+        cut = {ent_key: [(r0 - ov, r1 + ov)]}
+        for k in canopy_floors:
+            cut[k] = [(r0 - pier_w / 2 - 0.05, r1 + pier_w / 2 + 0.05)]
+        return cut, (es0, es1)
+
     def gallery_face(raw, smooth, side):
         """One gallery face: shop fronts behind open galleries, white columns, gallery slabs with dark edges and
         downlit ceilings, glass railings, the green glazed top floor and the white roof edge (photos 1-3).
@@ -474,10 +772,13 @@ def main():
 
         # ---- shop fronts (one object per unit behind the gallery)
         shop_count = 0
+        ent_span = None
         for k in shop_floors:
             if k not in flr:
                 continue
             polys = [(u["number"], u["polygon"]) for u in units_by_floor.get(k, [])]
+            if side == "front" and alley and k == ent_key:
+                polys.append((ENT, alley))
             spans, s = [], 0.0
             while s < LSh:
                 p, t = point_at(Sh, s)
@@ -502,7 +803,17 @@ def main():
                 else:
                     merged.append(list(sp_))
             nshop = 0
+            e_here = next(((a, b) for a, b, un in merged if un == ENT), None)
             for s0, s1, un in merged:
+                if un == ENT:
+                    ent_span = (s0, s1)
+                    continue
+                # the shops each side of the entrance alley: their display rooms stop at the alley wall
+                clip = None
+                if e_here and abs(s1 - e_here[0]) < 0.3:
+                    clip = (ax0 - 0.05, True)
+                elif e_here and abs(s0 - e_here[1]) < 0.3:
+                    clip = (ax1 + 0.05, False)
                 nshop += 1
                 name = f"SHOP_{ORD.get(k, k.upper())}{tag}_{nshop:02d}"
                 g, sg = Geo(), Geo()
@@ -539,9 +850,18 @@ def main():
                         g.quad(O, U, N, end0, L - end1, 0.0, st + 0.08, tr_z, mat["shop_glass"])
                     g.box(O, U, N, 0, L, -0.06, 0.02, top_z, ftf, mat["fascia"])               # bulkhead to the ceiling
                     # shallow lit display behind the glass
-                    g.hquad(O, U, N, 0, L, -depth, -0.06, st + 0.01, mat["interior"])
-                    g.quad(O, U, N, 0, L, -depth, st, top_z, mat["interior"])
-                    g.hquad(O, U, N, 0, L, -depth, -0.06, top_z - 0.01, mat["interior"], up=False)
+                    if clip:
+                        Pq = lambda u, n, z: (O[0] + U[0] * u + N[0] * n, O[1] + U[1] * u + N[1] * n, z)
+                        for pts in ([Pq(0, -depth, st + 0.01), Pq(0, -0.06, st + 0.01), Pq(L, -0.06, st + 0.01), Pq(L, -depth, st + 0.01)],
+                                    [Pq(0, -depth, st), Pq(L, -depth, st), Pq(L, -depth, top_z), Pq(0, -depth, top_z)],
+                                    [Pq(L, -depth, top_z - 0.01), Pq(L, -0.06, top_z - 0.01), Pq(0, -0.06, top_z - 0.01), Pq(0, -depth, top_z - 0.01)]):
+                            cp = clip_x(pts, *clip)
+                            if cp:
+                                g.face(cp, mat["interior"])
+                    else:
+                        g.hquad(O, U, N, 0, L, -depth, -0.06, st + 0.01, mat["interior"])
+                        g.quad(O, U, N, 0, L, -depth, st, top_z, mat["interior"])
+                        g.hquad(O, U, N, 0, L, -depth, -0.06, top_z - 0.01, mat["interior"], up=False)
                 # the sign: one blank board, a different width/place per shop (as on the photos)
                 if un:
                     frac = (0.55, 0.8, 0.4)[var]
@@ -555,6 +875,8 @@ def main():
                         sg.box(O, U, N, 0, L, 0.02, 0.08, sz0, sz0 + sign_h, mat["sign"][(nshop + len(k)) % 3])
                 if depth > 1.2:      # shop room side walls (only when the interior is deep)
                     for s_ in (s0, s1):
+                        if e_here and min(abs(s_ - e_here[0]), abs(s_ - e_here[1])) < 0.3:
+                            continue     # the alley side: the interior kit puts glass shop fronts there
                         p_, t_ = point_at(Sh, s_)
                         g.box(p_, t_, (t_[1], -t_[0]), -0.05, 0.05, -depth + 0.02, -0.1, st, top_z, mat["interior"])
                 props = dict(TAG, kind="shopfront", floor_key=k, shop_id=name, unit_number=str(un or ""),
@@ -566,10 +888,16 @@ def main():
                     sg.bm.free()
                 shop_count += 1
 
+        cut_r = {}
+        if ent_span:
+            cut_r, ent_span = build_entrance(R, nR, Sh, ent_span)
+
         # ---- white columns in the galleries (between shops)
         g = Geo()
         top_col = elev.get("4", 4 * ftf)
         for s in divide(col_sp / 2, LSh - col_sp / 2, col_sp):
+            if ent_span and ent_span[0] - 1.2 < s < ent_span[1] + 1.2:
+                continue      # not in front of the main door
             p, t = point_at(Sh, s)
             N = (t[1], -t[0])
             g.box(p, t, N, -col_sz / 2, col_sz / 2, 0.25, 0.25 + col_sz, 0.0, top_col, mat["white"])
@@ -584,9 +912,11 @@ def main():
             z = elev[k]
             ga.solid(R, nR, d_in, -0.05, z, z + st, mat["ceiling"])          # gallery floor (light paving) / ceiling below
             if k == "ground":
-                ga.solid(R, nR, -0.05, 0.1, 0.0, st, mat["edge"])
+                for Re in cut_runs(R, cut_r.get(k, [])):      # (the steps to the main door stand in front)
+                    ga.solid(Re, miter_normals(Re), -0.05, 0.1, 0.0, st, mat["edge"])
                 continue
-            ga.solid(R, nR, -0.05, edge_p, z + st - edge_h, z + st, mat["edge"])
+            for Re in cut_runs(R, cut_r.get(k, [])):      # (stops where the glass box over the door is)
+                ga.solid(Re, miter_normals(Re), -0.05, edge_p, z + st - edge_h, z + st, mat["edge"])
             mid = offset(R, nR, -setback / 2)
             for s in divide(dl_sp / 2, length(mid) - dl_sp / 2, dl_sp):
                 p, t = point_at(mid, s)
@@ -603,15 +933,19 @@ def main():
             if k not in elev:
                 continue
             z0 = elev[k] + st
-            posts = divide(0.0, length(Rr), post_sp)
-            for i in range(len(posts) - 1):
-                O, U, N, L = chord(Rr, posts[i], posts[i + 1])
-                rl.box(O, U, N, 0, 0.05, -0.03, 0.03, z0, z0 + rh, mat["steel"])
-                rl.quad(O, U, N, 0.06, L - 0.01, 0.0, z0 + 0.1, z0 + rh - 0.08, mat["rail_glass"])
-            O, U, N, L = chord(Rr, posts[-2], posts[-1])
-            rl.box(O, U, N, L - 0.05, L, -0.03, 0.03, z0, z0 + rh, mat["steel"])
-            rl.solid(Rr, nRr, -0.035, 0.035, z0 + rh - 0.05, z0 + rh, mat["steel"])    # handrail
-            rl.solid(Rr, nRr, -0.04, 0.04, z0, z0 + 0.1, mat["frame"])                 # base shoe
+            # open where the steps come up to the main door, and behind the glass box over it
+            cuts_rr = [(s_on(Rr, point_at(R, a)[0]), s_on(Rr, point_at(R, b)[0])) for a, b in cut_r.get(k, [])]
+            for Rp in cut_runs(Rr, cuts_rr, min_len=0.6):
+                nRp = miter_normals(Rp)
+                posts = divide(0.0, length(Rp), post_sp)
+                for i in range(len(posts) - 1):
+                    O, U, N, L = chord(Rp, posts[i], posts[i + 1])
+                    rl.box(O, U, N, 0, 0.05, -0.03, 0.03, z0, z0 + rh, mat["steel"])
+                    rl.quad(O, U, N, 0.06, L - 0.01, 0.0, z0 + 0.1, z0 + rh - 0.08, mat["rail_glass"])
+                O, U, N, L = chord(Rp, posts[-2], posts[-1])
+                rl.box(O, U, N, L - 0.05, L, -0.03, 0.03, z0, z0 + rh, mat["steel"])
+                rl.solid(Rp, nRp, -0.035, 0.035, z0 + rh - 0.05, z0 + rh, mat["steel"])    # handrail
+                rl.solid(Rp, nRp, -0.04, 0.04, z0, z0 + 0.1, mat["frame"])                 # base shoe
         rl.build("SHELL_Gallery_Railings" + sfx, bld, C_GA, SH)
 
         # ---- glazed top podium floor: green curtain wall

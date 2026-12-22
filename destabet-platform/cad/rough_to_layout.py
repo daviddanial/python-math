@@ -204,6 +204,31 @@ def place_floor(f, spec, errors, warnings):
         else:
             void = box(x0, ym - a / 2, x1, ym + a / 2).intersection(outline)
         common = [g for c0 in common for g in pieces(c0.difference(void))]
+    # main entrance (spec `entrance:`): an alley through the street-side row of shops, from the shop fronts to the
+    # hall. It is common area (no unit); the shops of that row are made narrower, not fewer.
+    gap, alley = None, None
+    ent = f.get("_entrance")
+    if ent:
+        try:
+            cx, aw = float(ent["centre_x_m"]), float(ent["width_m"])
+        except (KeyError, TypeError, ValueError):
+            errors.append(f"floor {k}: entrance needs centre_x_m and width_m (metres)")
+            return None
+        if aw < 1.5 or not (ox < cx - aw / 2 and cx + aw / 2 < ox + W):
+            errors.append(f"floor {k}: entrance centre_x_m {cx} / width_m {aw} must lie inside the floor (x {ox:.1f}..{ox + W:.1f}), at least 1.5 m wide")
+            return None
+        if not rows or rows[0][0] > 0.01:
+            errors.append(f"floor {k}: an entrance alley needs shops along the street (corridor.layout central, back or none)")
+            return None
+        gap = (cx - aw / 2, cx + aw / 2)
+        y_row = rows[0][1]
+        a_poly = box(gap[0], oy - 1.0, gap[1], oy + y_row).intersection(outline)
+        a_parts = pieces(a_poly, 0.5)
+        if not a_parts:
+            errors.append(f"floor {k}: the entrance alley at x {gap[0]:.1f}..{gap[1]:.1f} falls outside the floor")
+            return None
+        alley = max(a_parts, key=lambda g: g.area)
+        common.append(alley)
     units = [norm_unit(u) for u in (f.get("units") or [])]
     for u in units:
         if not UNIT_RE.match(u["number"]):
@@ -259,7 +284,12 @@ def place_floor(f, spec, errors, warnings):
         fixed = sum(float(u["width_m"]) for u in row if u.get("width_m"))
         sized = [u for u in row if u.get("area_m2") and not u.get("width_m")]
         plain = [u for u in row if not u.get("area_m2") and not u.get("width_m")]
-        avail = RW - fixed
+        g0 = g1 = None
+        if gap and ri == 0:   # the entrance alley takes this much of the street-side row
+            g0, g1 = max(0.0, gap[0] - rx0), min(RW, gap[1] - rx0)
+            if g1 - g0 < 0.5:
+                g0 = g1 = None
+        avail = RW - fixed - ((g1 - g0) if g0 is not None else 0.0)
         if avail < 2.0 * len(plain + sized) - 1e-9 or avail < -0.01:
             errors.append(f"floor {k}: shop-front widths in row {ri + 1} add up to {fixed:.1f} m, the row is only {RW:.1f} m long")
             continue
@@ -274,13 +304,44 @@ def place_floor(f, spec, errors, warnings):
         if scale < 0.98:
             warnings.append(f"floor {k} row {ri + 1}: requested areas need {sized_w * d:.0f} m² but only {room_for_sized * d:.0f} m² is free: shrunk to {scale:.0%}")
         plain_w = (avail - sized_w * scale) / len(plain) if plain else 0.0
-        x = 0.0
-        for u in row:
-            n = u["number"]
-            w = float(u["width_m"]) if u.get("width_m") else want[n] * scale if n in want else plain_w
-            poly = box(rx0 + x, oy + y0, rx0 + x + w, oy + y1).intersection(outline)
-            parts = pieces(poly, 0.5)
+        widths = [float(u["width_m"]) if u.get("width_m") else want[u["number"]] * scale if u["number"] in want else plain_w
+                  for u in row]
+        starts, x = [], 0.0
+        for w in widths:
+            starts.append(x)
             x += w
+        if g0 is not None:
+            # shops whose middle falls before the alley fill the length up to it exactly; the rest start after it
+            # (and fill the rest of the row when the row was full, else keep their widths)
+            left = [i for i, w in enumerate(widths) if starts[i] + w / 2 <= g0]
+            right = [i for i in range(len(widths)) if i not in left]
+            wl, wr = sum(widths[i] for i in left), sum(widths[i] for i in right)
+            full = x >= avail - 0.01
+            sl = g0 / wl if wl > 0 else 1.0
+            sr = ((RW - g1) / wr if full else min(1.0, (RW - g1) / wr)) if wr > 0 else 1.0
+            if any(row[i].get("width_m") for i in left if abs(sl - 1) > 0.02) or any(row[i].get("width_m") for i in right if abs(sr - 1) > 0.02):
+                warnings.append(f"floor {k} row 1: shop-front widths next to the entrance alley were changed to make room for it")
+            if min(sl, sr) < 0.98:
+                warnings.append(f"floor {k} row 1: the entrance alley ({g1 - g0:.1f} m) makes the shops of this row narrower ({min(sl, sr):.0%})")
+            x = 0.0
+            for i in left:
+                widths[i] *= sl
+                starts[i] = x
+                x += widths[i]
+            x = g1
+            for i in right:
+                widths[i] *= sr
+                starts[i] = x
+                x += widths[i]
+            if not left and g0 > 0.3:   # nothing before the alley: that bit is common area
+                common.extend(pieces(box(rx0, oy + y0, rx0 + g0, oy + y1).intersection(outline), 0.5))
+            if not right:                 # nothing after it: the spare length starts behind the alley
+                x = g1
+        end = x
+        for u, w, x0 in zip(row, widths, starts):
+            n = u["number"]
+            poly = box(rx0 + x0, oy + y0, rx0 + x0 + w, oy + y1).intersection(outline)
+            parts = pieces(poly, 0.5)
             if not parts:
                 errors.append(f"floor {k}: unit {n} falls outside the building outline: list it in another order, or make it smaller")
                 continue
@@ -297,8 +358,8 @@ def place_floor(f, spec, errors, warnings):
                 "area_m2": round(poly.area, 2),
                 **({"requested_area_m2": float(u["area_m2"])} if u.get("area_m2") else {}),
             })
-        if W - x > 0.3:   # spare length at the end of the row: stairs, toilets, storage... shown as common area
-            common.extend(pieces(box(ox + x, oy + y0, ox + W, oy + y1).intersection(outline), 0.5))
+        if ox + W - (rx0 + end) > 0.3:   # spare length at the end of the row: stairs, toilets, storage... shown as common area
+            common.extend(pieces(box(rx0 + end, oy + y0, ox + W, oy + y1).intersection(outline), 0.5))
     common = [p for c0 in common for p in pieces(c0.intersection(outline), 0.5)]
     slabs = pieces(outline.difference(void)) if void is not None and not void.is_empty else [outline]
     return {
@@ -309,6 +370,8 @@ def place_floor(f, spec, errors, warnings):
         "units": sorted(out_units, key=lambda u: u["number"]),
         "common": [ring(p) for p in common],
         **({"atrium_void": ring(void)} if void is not None and isinstance(void, Polygon) and not void.is_empty else {}),
+        **({"entrance": {"alley": ring(alley), "centre_x_m": round((gap[0] + gap[1]) / 2, 3),
+                         "width_m": round(gap[1] - gap[0], 3)}} if alley is not None else {}),
     }
 
 
@@ -459,6 +522,9 @@ def cmd_build(a):
     for i, f in enumerate(spec["floors"]):
         # an open atrium (corridor.atrium_m) is a hole in every floor except the lowest one listed, unless `atrium:` says otherwise
         f = {**f, "_atrium": bool(f.get("atrium", i > 0))}
+        ent = spec.get("entrance") or {}
+        if ent and str(f["key"]) in [str(x) for x in ent.get("floors", ["ground"])]:
+            f["_entrance"] = ent
         fl = place_floor(f, spec, errors, warnings)
         if fl is None:
             continue

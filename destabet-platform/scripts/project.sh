@@ -75,12 +75,27 @@ have_blender() {
   command -v "${BLENDER:-blender}" >/dev/null 2>&1
 }
 
+draft_rev() {   # draft_revision: N of a rough spec (0 if none)
+  sed -n 's/^draft_revision: *\([0-9][0-9]*\).*/\1/p' "$1" | head -1
+}
+
 cmd_model() {
   load
   local demo="$P/3d/${BUILDING_CODE}_demo.glb"
   if [ "${1:-}" != --prebuilt ] && have_blender; then
     say "3D model: building it with Blender from the units in the database"
-    local tpl="$P/rough_spec.draft.yaml"; [ -f "$P/rough_spec.yaml" ] && tpl="$P/rough_spec.yaml"   # keep your edits
+    # keep your edits in rough_spec.yaml, unless the draft has moved on since it was made (draft_revision)
+    local tpl="$P/rough_spec.draft.yaml"
+    if [ -f "$P/rough_spec.yaml" ]; then
+      local rd rs
+      rd=$(draft_rev "$P/rough_spec.draft.yaml"); rs=$(draft_rev "$P/rough_spec.yaml")
+      if [ -f "$tpl" ] && [ "${rd:-0}" -gt "${rs:-0}" ]; then
+        cp "$P/rough_spec.yaml" "$P/rough_spec.yaml.bak"
+        echo "    the draft is newer (draft_revision $rd > ${rs:-0}): rough_spec.yaml is made from it again; your old one is rough_spec.yaml.bak"
+      else
+        tpl="$P/rough_spec.yaml"
+      fi
+    fi
     BUILDING="$BUILDING_CODE" scripts/build_3d.sh --rough-init "$tpl" "$P/rough_spec.yaml"
     BUILDING="$BUILDING_CODE" scripts/build_3d.sh --rough "$P/rough_spec.yaml"
   else

@@ -11,6 +11,9 @@ and the atrium voids from layout.json (cad/rough_to_layout.py: corridor.atrium_m
   SHELL_Podium_Skylight    glass vault with white ribs over the void on the roof, and pendant lamps hanging into it.
                            A facade part: the dashboard cuts it away with the facade when one floor is chosen.
   MAT_COMMON (corridors)   marble floor: white with black diagonal lines, from a small texture DRAWN HERE (no photo)
+  INT_<floor>_Alley*       the entrance alley (layout floors[].entrance.alley, spec `entrance.alley`): black-and-white
+                           checkerboard floor, white ceiling, dome lamps in two rows on small ceiling boxes, glass shop
+                           fronts both sides, glass display kiosks, a BLANK wall panel and a BLANK band across its end
 INT_ objects have kind="interior", sit under their FLR_ (they hide with the floor) and never take clicks.
 No business data, no brand text: the shop units stay the coloured UNIT_ boxes the dashboard colours by status.
 """
@@ -22,34 +25,13 @@ import sys
 
 import bpy
 import bmesh
-from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from facade_kit import Geo, Spec, divide, frame, load_spec, material, miter_normals, offset, signed_area  # noqa: E402
+from facade_kit import (Geo, Spec, beam, divide, dome, frame, load_spec, material, miter_normals, offset,  # noqa: E402
+                        signed_area, smooth_shade)
 from front_curve import length, point_at  # noqa: E402  (facade_kit put cad/ on the path)
 
 TAG = {"interior_kit": 1}
-
-
-def beam(g, p0, p1, w, m):
-    """Square bar of width w from p0 to p1 (any direction)."""
-    a, b = Vector(p0), Vector(p1)
-    d = b - a
-    if d.length < 1e-6:
-        return
-    t = d.normalized()
-    up = Vector((0, 0, 1)) if abs(t.z) < 0.9 else Vector((1, 0, 0))
-    u = t.cross(up).normalized() * (w / 2)
-    v = t.cross(u).normalized() * (w / 2)
-    cs = (-u - v, u - v, u + v, -u + v)
-    v0 = [g.bm.verts.new(a + c) for c in cs]
-    v1 = [g.bm.verts.new(b + c) for c in cs]
-    i = g.mi(m)
-    for k in range(4):
-        g.bm.faces.new([v0[k], v0[(k + 1) % 4], v1[(k + 1) % 4], v1[k]]).material_index = i
-    g.bm.faces.new(v0[::-1]).material_index = i
-    g.bm.faces.new(v1).material_index = i
-    g.tris += 12
 
 
 def face(g, pts, m):
@@ -84,6 +66,162 @@ def marble_texture(name, px=256, line=0.04, warm=(0.93, 0.92, 0.9), dark=(0.05, 
     img.file_format = "PNG"
     img.pack()
     return img
+
+
+def checker_texture(name, black, white, px=128):
+    """Black and white squares, 2 x 2 per tile (one tile = two floor squares each way). Drawn, not photographed."""
+    img = bpy.data.images.get(name)
+    if img is None:
+        img = bpy.data.images.new(name, px, px, alpha=False)
+    srgb = lambda h: tuple(int(h.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    b, w = srgb(black), srgb(white)
+    h = px // 2
+    data = []
+    for y in range(px):
+        for x in range(px):
+            data += [*(b if (x < h) == (y < h) else w), 1.0]
+    img.pixels = data
+    img.file_format = "PNG"
+    img.pack()
+    return img
+
+
+def planar_uv(ob, tile, origin=(0.0, 0.0)):
+    """UVs in world metres on the floor plane, from `origin`: one texture tile = `tile` metres."""
+    me = ob.data
+    uvl = me.uv_layers.get("UVMap") or me.uv_layers.new(name="UVMap")
+    wm = ob.matrix_world
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            w = wm @ me.vertices[me.loops[li].vertex_index].co
+            uvl.data[li].uv = ((w.x - origin[0]) / tile, (w.y - origin[1]) / tile)
+
+
+def build_alley(f, flr_ob, coll, S, st, mat, props):
+    """The entrance alley behind the main door (owner photo 2, 2026-12-22), on the floor whose layout has
+    `entrance.alley` (cad/rough_to_layout.py `entrance:`). Returns the number of objects made."""
+    E = S.sub("entrance")
+    A = E.sub("alley")
+    k = f["key"]
+    poly = [tuple(q) for q in f["entrance"]["alley"]]
+    if signed_area(poly) < 0:
+        poly = poly[::-1]
+    xs, ys = [q[0] for q in poly], [q[1] for q in poly]
+    ax0, ax1, y_back = min(xs), max(xs), max(ys)
+    w = ax1 - ax0
+    y_front = max(min((q[1] for q in poly if abs(q[0] - x_) < 0.05), default=min(ys)) for x_ in (ax0, ax1))
+    recess = float(E("recess", 1.5))
+    y_in = y_front + recess + 0.15                      # behind the door glass
+    if y_back - y_in < 2.0:
+        print(f"interior_kit: the entrance alley on floor {k} is too short for its fittings ({y_back - y_in:.1f} m)")
+        return 0
+    tile = float(A("floor_tile", 0.9))
+    ch = float(A("ceiling_height", 3.4))
+    zc = st + ch
+    M = S.sub("materials")
+    m_check = material("MAT_ALLEY_CHECKER", "#ffffff", 0.0, 0.1)
+    m_check.use_nodes = True
+    nt = m_check.node_tree
+    tex = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None) or nt.nodes.new("ShaderNodeTexImage")
+    tex.image = checker_texture("TEX_ALLEY_CHECKER", M("alley_black", "#101113"), M("alley_white", "#eeede9"))
+    nt.links.new(tex.outputs["Color"], nt.nodes.get("Principled BSDF").inputs["Base Color"])
+    m_box = material("MAT_LAMP_BOX", "#b4b8bb", 0.3, 0.45)
+    cols = A("lamp_colours", ["#f39a2b", "#efe2a0"]) or ["#f39a2b"]
+    m_shades = [material(f"MAT_PENDANT_DOME_{i + 1}", c, 0.0, 0.35, emission=1.2) for i, c in enumerate(cols)]
+    m_kglass = material("MAT_KIOSK_GLASS", "#d6e9ec", 0.0, 0.04, 0.22, double=True)
+    m_shelf = material("MAT_KIOSK_SHELF", "#d9d7d2", 0.0, 0.6)
+    m_blank = bpy.data.materials.get("MAT_SIGN_BLANK_LIGHT") or material("MAT_SIGN_BLANK_LIGHT", "#f2efe8", 0.0, 0.5, emission=0.2)
+    m_frame = bpy.data.materials.get("MAT_ALU_FRAME") or material("MAT_ALU_FRAME", "#2b2f33", 0.8, 0.35)
+    m_sglass = bpy.data.materials.get("MAT_SHOP_GLASS") or material("MAT_SHOP_GLASS", "#7f979b", 0.3, 0.03, 0.45)
+    made = 0
+
+    # -- checkerboard floor (on the corridor floor piece) and the flat white ceiling (seen from below only)
+    g = Geo()
+    face(g, [(x, y, st + 0.04) for x, y in poly], m_check)
+    ob = g.build(f"INT_{k}_AlleyFloor", flr_ob, coll, props)
+    planar_uv(ob, 2 * tile, ((ax0 + ax1) / 2, y_in))       # squares centred on the alley, a row starting at the door
+    g = Geo()
+    face(g, [(x, y, zc) for x, y in poly][::-1], mat["white"])
+    g.build(f"INT_{k}_AlleyCeiling", flr_ob, coll, props)
+    made += 2
+
+    # -- dome lamps in rows along the alley, each on a small square box at the ceiling
+    rows = max(1, int(A("lamp_rows", 2)))
+    sp = float(A("lamp_spacing", 3.0))
+    drop = float(A("lamp_drop", 0.8))
+    g = Geo()
+    n_lamp = 0
+    for ri in range(rows):
+        x = ax0 + w * (ri + 0.5) / rows
+        for y in divide(y_in + 0.9, y_back - 0.9, sp):
+            g.box((x, y), (1.0, 0.0), (0.0, -1.0), -0.18, 0.18, -0.18, 0.18, zc - 0.24, zc, m_box)
+            z_rim = zc - 0.24 - drop
+            beam(g, (x, y, zc - 0.24), (x, y, z_rim + 0.3), 0.025, mat["steel"])
+            dome(g, (x, y), 0.3, 0.32, z_rim, m_shades[n_lamp % len(m_shades)], mat["lamp"])
+            n_lamp += 1
+    ob = g.build(f"INT_{k}_AlleyLamps", flr_ob, coll, props, weld=True)
+    smooth_shade(ob)
+    made += 1
+
+    # -- glass shop fronts down both sides (the shops each side of the alley); a blank wall panel on one side
+    side_panel = str(A("wall_panel", "right") or "none")
+    pl = float(A("wall_panel_length", 3.6))
+    gf, gg = Geo(), Geo()
+    for side in ("left", "right"):
+        x = ax0 + 0.04 if side == "left" else ax1 - 0.04
+        y0 = y_in
+        if side == side_panel:            # a white wall with the big blank panel first, then glass
+            a_, b_ = ((x, y_in), (x, y_in + pl + 0.4)) if side == "left" else ((x, y_in + pl + 0.4), (x, y_in))
+            O, U, N, L = frame(a_, b_)
+            gf.box(O, U, N, 0.0, L, -0.06, 0.02, st, zc, mat["white"])
+            gf.box(O, U, N, 0.2, L - 0.2, 0.02, 0.07, st + 1.3, st + 3.25, m_frame)
+            gf.box(O, U, N, 0.24, L - 0.24, 0.07, 0.09, st + 1.34, st + 3.21, m_blank)
+            y0 = y_in + pl + 0.4
+        y1 = y_back - 0.08
+        if y1 - y0 < 1.0:
+            continue
+        a_, b_ = ((x, y0), (x, y1)) if side == "left" else ((x, y1), (x, y0))
+        O, U, N, L = frame(a_, b_)
+        cuts = divide(0.0, L, 1.6)
+        for i in range(len(cuts) - 1):
+            u0, u1 = cuts[i], cuts[i + 1]
+            gf.box(O, U, N, u0, u0 + 0.06, -0.05, 0.05, st, zc, m_frame)                 # mullion
+            for z0, z1 in ((st, st + 0.08), (st + 2.6, st + 2.66), (st + 3.0, st + 3.06)):
+                gf.box(O, U, N, u0 + 0.06, u1, -0.04, 0.04, z0, z1, m_frame)
+            gg.quad(O, U, N, u0 + 0.06, u1, 0.0, st + 0.08, st + 3.0, m_sglass)
+            gf.box(O, U, N, u0 + 0.06, u1, -0.03, 0.03, st + 3.06, zc, m_blank)          # blank sign band
+        gf.box(O, U, N, L - 0.06, L, -0.05, 0.05, st, zc, m_frame)
+    gf.build(f"INT_{k}_AlleyFronts", flr_ob, coll, props)
+    gg.build(f"INT_{k}_AlleyGlass", flr_ob, coll, props)
+    made += 2
+
+    # -- glass display kiosks down the middle, and a blank band hanging across the end of the alley
+    g, gk = Geo(), Geo()
+    nk = max(0, int(A("kiosks", 2) or 0))
+    xm = (ax0 + ax1) / 2
+    for i in range(nk):
+        yk = y_in + 1.2 + (y_back - y_in - 2.4) * (i + 0.5) / nk
+        O, U, N = (xm, yk - 0.7), (0.0, 1.0), (1.0, 0.0)
+        g.box(O, U, N, 0.0, 1.4, -0.3, 0.3, st, st + 0.14, m_frame)                        # dark plinth
+        g.box(O, U, N, 0.04, 1.36, -0.26, 0.26, st + 0.5, st + 0.53, m_shelf)               # shelf
+        for u0, u1, n0, n1 in ((0.0, 1.4, 0.27, 0.3), (0.0, 1.4, -0.3, -0.27), (0.0, 0.03, -0.3, 0.3), (1.37, 1.4, -0.3, 0.3)):
+            g.box(O, U, N, u0, u1, n0, n1, st + 1.02, st + 1.05, mat["white"])               # white top rim
+        P = lambda u, n, z: (O[0] + U[0] * u + N[0] * n, O[1] + U[1] * u + N[1] * n, z)
+        z0, z1 = st + 0.14, st + 1.02
+        for a_, b_ in (((0.0, 0.3), (1.4, 0.3)), ((1.4, -0.3), (0.0, -0.3)), ((1.4, 0.3), (1.4, -0.3)), ((0.0, -0.3), (0.0, 0.3))):
+            face(gk, [P(*a_, z0), P(*b_, z0), P(*b_, z1), P(*a_, z1)], m_kglass)
+        face(gk, [P(0.0, 0.3, st + 1.04), P(1.4, 0.3, st + 1.04), P(1.4, -0.3, st + 1.04), P(0.0, -0.3, st + 1.04)], m_kglass)
+    if A("end_sign", True):
+        yb = y_back - 0.3
+        O, U, N = (ax0 + 0.5, yb), (1.0, 0.0), (0.0, -1.0)
+        g.box(O, U, N, 0.0, w - 1.0, -0.03, 0.03, st + 2.7, st + 3.15, m_blank)
+        for u_ in (0.4, w - 1.4):
+            beam(g, (O[0] + u_, yb, st + 3.15), (O[0] + u_, yb, zc), 0.02, mat["steel"])
+    g.build(f"INT_{k}_AlleyFittings", flr_ob, coll, props)
+    gk.build(f"INT_{k}_AlleyKioskGlass", flr_ob, coll, props)
+    made += 2
+    print(f"interior_kit: entrance alley on floor {k}: {w:.1f} x {y_back - y_front:.1f} m, {n_lamp} lamps, {nk} kiosks")
+    return made
 
 
 def marble_material(img, tile):
@@ -263,6 +401,11 @@ def main():
         gl.build("SHELL_Podium_SkylightGlass", bld, coll, dict(TAG, kind="shell", clickable=False))
         gu.build("SHELL_Podium_SkylightCurb", bld, coll, dict(TAG, kind="shell", clickable=False))
         n_obj += 3
+
+    # ---- the entrance alley behind the main door (owner photos 2026-12-22)
+    for f in floors:
+        if f.get("entrance") and f["key"] in flr:
+            n_obj += build_alley(f, flr[f["key"]], coll, S, st, mat, props)
 
     tile = float(I("floor_tile_m", 2.0))
     n_common = 0
