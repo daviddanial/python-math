@@ -1,39 +1,54 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, setToken } from '../lib/api';
 import type { Branding } from '../lib/types';
-import { ErrorBox, Field } from '../ui';
+import { ErrorBox, Field, ModelBoundary } from '../ui';
 
 const LoginScene = lazy(() => import('../three/LoginScene'));
 
+/** The browser says this is a slow or paid-by-the-megabyte line (Save-Data, 2G, 3G): stills instead of clips. */
+const thrifty = () => { const c = (navigator as unknown as { connection?: { saveData?: boolean; effectiveType?: string } }).connection; return !!c && (!!c.saveData || /2g|3g/.test(c.effectiveType ?? '')); };
+
 /** Building photos (up to 3, set by the admin in Settings) cross-fade every 8 s; the Medhanialem login also plays the
- *  two building clips after them (they advance when they end). Respects "reduce motion". */
+ *  two building clips after them (they advance when they end). Each picture or clip is downloaded when its turn comes, not
+ *  before. With "reduce motion" or a slow line the clips are stills. */
 export function Slideshow({ branding, className = '' }: { branding: Branding | null; className?: string }) {
   const photos = branding?.photos ?? [];
-  const videos = /medhanialem/i.test(branding?.company.name ?? '') ? ['/videos/medhanialem-1.mp4', '/videos/medhanialem-2.mp4'] : [];
+  const videos = /medhanialem/i.test(branding?.company.name ?? '') ? ['/videos/medhanialem-1', '/videos/medhanialem-2'] : [];
   const total = photos.length + videos.length;
   const [i, setI] = useState(0);
+  const [calm] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [stills] = useState(() => calm || thrifty());
   const vids = useRef<(HTMLVideoElement | null)[]>([]);
-  const isVideo = i >= photos.length;
+  const isVideo = i >= photos.length && !stills;
+  const [wanted, setWanted] = useState<Set<number>>(() => new Set([0]));   // slides downloaded so far: the one shown and, a little later, the next
   useEffect(() => {
-    if (total < 2 || isVideo || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const want = (k: number) => setWanted((s) => (s.has(k) ? s : new Set(s).add(k)));
+    want(i);
+    const t = total > 1 ? setTimeout(() => want((i + 1) % total), 2500) : undefined;
+    return () => clearTimeout(t);
+  }, [i, total]);
+  useEffect(() => {
+    if (total < 2 || isVideo || calm) return;
     const t = setTimeout(() => setI((x) => (x + 1) % total), 8000);
     return () => clearTimeout(t);
-  }, [i, total, isVideo]);
+  }, [i, total, isVideo, calm]);
   useEffect(() => {   // start / stop the clip that is on screen
     vids.current.forEach((v, k) => {
       if (!v) return;
-      if (i === photos.length + k) { try { v.currentTime = 0; void v.play(); } catch { /* ignore */ } }
+      if (i === photos.length + k) { try { v.currentTime = 0; v.play().catch(() => {}); } catch { /* ignore */ } }
       else v.pause();
     });
-  }, [i, photos.length]);
+  }, [i, photos.length, wanted]);
   const cur = photos[i];
   return (
     <div className={`slides ${total ? '' : 'empty'} ${className}`} aria-roledescription="carousel">
-      {photos.map((p, k) => <img key={p.position} src={p.url} alt={p.caption ?? `${branding?.company.name ?? 'Building'} photo ${k + 1}`} className={k === i ? 'on' : ''} />)}
-      {videos.map((src, k) => (
-        <video key={src} ref={(el) => { vids.current[k] = el; }} src={src} muted playsInline preload="metadata"
-          className={i === photos.length + k ? 'on' : ''} onEnded={() => setI((x) => (x + 1) % total)} />
-      ))}
+      {photos.map((p, k) => <img key={p.position} src={wanted.has(k) ? p.url : undefined} decoding="async" alt={p.caption ?? `${branding?.company.name ?? 'Building'} photo ${k + 1}`} className={k === i ? 'on' : ''} />)}
+      {videos.map((src, k) => {
+        const n = photos.length + k, on = i === n ? 'on' : '', poster = wanted.has(n) ? `${src}.webp` : undefined;
+        return stills ? <img key={src} src={poster} alt="" className={on} />
+          : <video key={src} ref={(el) => { vids.current[k] = el; }} src={wanted.has(n) ? `${src}.mp4` : undefined} poster={poster} muted playsInline preload="auto"
+              className={on} onEnded={() => setI((x) => (x + 1) % total)} />;
+      })}
       {total > 1 && (
         <div className="dots">{Array.from({ length: total }, (_, k) => (
           <button key={k} className={k === i ? 'on' : ''} aria-label={`Slide ${k + 1}`} onClick={() => setI(k)} />
@@ -65,13 +80,22 @@ export function Login({ onDone }: { onDone: () => void }) {
     } catch (err) { setError((err as Error).message); }
   }
   const model = branding?.model ?? null;
+  const [idle, setIdle] = useState(false);   // the form and the first picture come first, then the 3D
+  useEffect(() => {
+    if (!model) return;
+    const go = () => setIdle(true);
+    if (typeof requestIdleCallback !== 'function') { const t = setTimeout(go, 400); return () => clearTimeout(t); }
+    const id = requestIdleCallback(go, { timeout: 1500 });
+    return () => cancelIdleCallback(id);
+  }, [!model]);
   return (
     <div className="login-page login-split">
       <div className="login-left">
         <Slideshow branding={branding} />
       </div>
       <div className="login-right">
-        {model && <Suspense fallback={null}><LoginScene url={model.url} /></Suspense>}
+        {/* a missing model or a device without 3D must never keep anyone from signing in */}
+        {model && idle && <ModelBoundary fallback={<></>}><Suspense fallback={null}><LoginScene url={model.url} /></Suspense></ModelBoundary>}
         <form className="login glass" onSubmit={submit}>
           <h2>Sign in</h2>
           <p className="muted" style={{ margin: 0 }}>Sign in to manage the property</p>
