@@ -1,9 +1,12 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { Bounds, OrbitControls } from '@react-three/drei';
 import { etb } from '../lib/format';
 import type { Branding } from '../lib/types';
 import { Building, type DisplayStatus, type MapLink, type MapShape, type Pick } from '../three/Building';
+import { NIGHT_BG, NightBloom, SceneLights, SkyDome } from '../three/Night';
+import { RefitOnExit } from '../three/Walk';
+import { LiftStrip, WalkPanel, useWalk } from '../three/WalkPanel';
 import { ErrorBox, ModelBoundary } from '../ui';
 
 /**
@@ -39,6 +42,10 @@ export function Visitor({ token }: { token: string | null }) {
   const [err, setErr] = useState<string | null>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [floor, setFloor] = useState<string>('');
+  // Walk inside at eye level from the main door, by day or night (three/Walk.tsx, three/Night.tsx)
+  const walk = useWalk();
+  const [night, setNight] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     (async () => {
@@ -105,23 +112,36 @@ export function Visitor({ token }: { token: string | null }) {
       {err && <main><ErrorBox error={err} /></main>}
       {o && o.model && (
         <div className="v-stage">
-          <div className="canvas-wrap v-canvas">
+          <div className={`canvas-wrap v-canvas${walk.walking ? ' walking' : ''}`} ref={stageRef} style={night ? { background: NIGHT_BG } : undefined}>
             <ModelBoundary fallback={<div className="model-missing">The 3D view is not available on this device — the list of free shops has everything.</div>}>
               <Canvas camera={{ position: [30, 25, 30], fov: 45 }} dpr={[1, 2]} gl={{ antialias: true }}>
-                <hemisphereLight args={['#ffffff', '#b9c2cf', 0.6]} />
-                <ambientLight intensity={0.45} />
-                <directionalLight position={[20, 40, 10]} intensity={1.2} />
+                <SceneLights night={night} hemi={0.6} />
+                {(walk.walking || night) && <SkyDome night={night} />}
+                {night && <NightBloom />}
                 <Suspense fallback={null}>
-                  <Bounds fit clip observe margin={1.2}>
+                  <Bounds fit clip observe={!walk.walking} margin={1.2}>
                     <Building url={o.model.url} links={o.map?.links} shapes={o.map?.shapes} status={status} palette={PALETTE} selected={pick} cutawayAbove={floor || null} hideShell
+                      look={night ? 'night' : 'soft'} walk={walk.req} onWalk={walk.setFloor}
                       onPick={(p) => setPick(p && p.kind === 'unit' && status[p.unitNumber] === 'free' ? p : null)} />
+                    <RefitOnExit walking={walk.walking} />
                   </Bounds>
                 </Suspense>
-                <OrbitControls makeDefault />
+                {!walk.walking && <OrbitControls makeDefault />}
               </Canvas>
             </ModelBoundary>
-            <div className="v-legend"><span style={{ color: PALETTE.free }}>■</span> Green = free · tap one
-              {o.model.geometrySource === 'rough' && <span className="badge approx">Approximate 3D</span>}</div>
+            {!walk.walking && <div className="v-legend"><span style={{ color: PALETTE.free }}>■</span> Green = free · tap one
+              {o.model.geometrySource === 'rough' && <span className="badge approx">Approximate 3D</span>}</div>}
+            {!walk.walking && (
+              <div className="v-tools">
+                <button onClick={walk.start} title="See the mall as you would in person: start at the main door and tap the floor to walk">Walk inside</button>
+                <button className="secondary" onClick={() => setNight(!night)} aria-pressed={night}>{night ? 'Day' : 'Night'}</button>
+              </div>
+            )}
+            {walk.walking && <>
+              <LiftStrip floors={o.floors} current={walk.floor} onLift={walk.lift} />
+              <WalkPanel floorName={o.floors.find((f) => f.floorKey === walk.floor)?.name} night={night} onNight={() => setNight(!night)}
+                onHome={walk.home} onStop={walk.stop} fullScreenOf={stageRef} />
+            </>}
           </div>
           <aside className={`v-sheet ${sheet}`} aria-label="Free shops">
             <button className="v-handle" aria-expanded={sheet === 'open'} onClick={() => setSheet(sheet === 'open' ? 'peek' : 'open')}>
