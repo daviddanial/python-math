@@ -680,7 +680,15 @@ html[data-theme="copper_night"] .toast button.link { color: #44514f; }
 .floor-strip button.on { background: var(--primary); color: var(--primary-ink); }
 .floor-strip button.all, .floor-strip button.spin { font-size: 11px; font-weight: 500; }
 .floor-strip hr { border: 0; border-top: 1px solid var(--line); margin: 2px 4px; }
-.floor-hint { position: absolute; left: 10px; bottom: 10px; z-index: 2; font-size: 12px; color: var(--muted); padding: 4px 8px; border-radius: 8px;
+/* "See unit 305 in person": where it can be seen from at eye level (three/WalkPanel.tsx, InPerson) */
+.in-person { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.in-person > span { font-size: 13px; font-weight: 600; color: var(--ink); margin-right: 2px; }
+.in-person button { height: 30px; padding: 0 12px; font-size: 13px; }
+.spot-bar { position: absolute; left: 10px; top: 10px; z-index: 2; max-width: calc(100% - 72px); padding: 7px 8px 7px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 2px 12px rgba(0,0,0,.14); }
+.v-sel .in-person { margin: 8px 0 2px; }
+@media (max-width: 760px) { .spot-bar { padding: 7px 8px; } .spot-bar .in-person > span { flex-basis: 100%; } .in-person button { height: 34px; } .walk-panel .in-person button { height: 28px; padding: 0 9px; font-size: 12px; } }
+.floor-hint { position: absolute; left: 10px; top: 10px; z-index: 2; font-size: 12px; color: var(--muted); padding: 4px 8px; border-radius: 8px;
   background: color-mix(in srgb, var(--surface) 75%, transparent); pointer-events: none; }
 @media (max-width: 760px) { .floor-strip button { min-width: 38px; height: 30px; } }
 html:is([data-tags="dash"], [data-tags="dot"], [data-tags="solid"]) :is(.badge, .tag):not(.approx) { vertical-align: middle; }
@@ -718,10 +726,11 @@ html:is([data-tags="dash"], [data-tags="dot"], [data-tags="solid"]) :is(.badge, 
 .login-split .login.glass h2 { color: #1d2939; }
 .login-split .login.glass label, .login-split .login.glass .field > span { color: #475467; }
 
-/* Walk inside (three/Walk.tsx): the panel at the foot of the 3D view, and the floor strip as a lift */
+/* Walk inside (three/Walk.tsx): the panel over the 3D view, and the floor strip as a lift. At the top: the foot of the view may be
+   below the edge of the window, and the floor there is what one clicks */
 .canvas-wrap.walking canvas { cursor: crosshair; }
 .canvas-wrap:fullscreen { border-radius: 0; height: 100%; }
-.walk-panel { position: absolute; left: 10px; right: 62px; bottom: 10px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center;
+.walk-panel { position: absolute; left: 10px; right: 62px; top: 10px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center;
   gap: 6px 10px; padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--surface) 80%, transparent);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,.12); }
 .walk-hint { margin: 0; flex: 1 1 260px; font-size: 13px; color: var(--ink); }
@@ -734,6 +743,16 @@ html:is([data-tags="dash"], [data-tags="dot"], [data-tags="solid"]) :is(.badge, 
 @media (pointer: coarse) { .walk-hint .on-touch { display: inline; } .walk-hint .on-mouse { display: none; } }
 .v-tools { position: absolute; right: 12px; top: 10px; z-index: 2; display: flex; gap: 6px; }
 .v-tools button { height: 32px; padding: 0 12px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
-.v-canvas .walk-panel { right: 62px; top: 10px; bottom: auto; }   /* visitors: at the top, the list of shops slides up from below */
 @media (max-width: 760px) { .walk-panel { right: 58px; padding: 6px 8px; gap: 4px 8px; } .walk-hint { flex-basis: 100%; font-size: 12px; }
-  .walk-buttons { gap: 4px; } .walk-buttons button { height: 28px; padding: 0 8px; font-size: 12px; } .v-canvas .walk-panel { right: 58px; } }
+  .walk-buttons { gap: 4px; } .walk-buttons button { height: 28px; padding: 0 8px; font-size: 12px; } }
+
+/* ---------- 3D view: the canvas, the loading line and the card beside the mouse (three/Stage.tsx, three/Building.tsx) ---------- */
+.stage { position: absolute; inset: 0; overflow: hidden; }
+.stage canvas { display: block; touch-action: none; }
+.model-progress { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; width: min(260px, 70%); display: grid; gap: 8px; text-align: center;
+  font-size: 13px; color: #33415a; pointer-events: none; }
+.model-progress i { display: block; height: 4px; border-radius: 4px; background: rgba(51, 65, 90, .16); overflow: hidden; }
+.model-progress b { display: block; height: 100%; border-radius: 4px; background: var(--primary); transition: width .15s linear; }
+.unit-tip { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; padding: 5px 10px 5px 9px; border-radius: 8px; border-left: 4px solid var(--c, #888);
+  background: rgba(18, 26, 42, .92); color: #fff; font-size: 12px; white-space: nowrap; }
+.unit-tip[hidden] { display: none; }
