@@ -4,6 +4,7 @@ export interface Unit {
   id: string; unitNumber: string; sizeM2: number | null; baseRent: number; rentWithVat: number; status: string;
   equipment: string | null; problems: string | null; floorName: string; floorKey: string; tenantId: number | null; tenantName: string | null;
   leaseId: number | null; rentedDate: string | null;
+  shopType?: string | null;   // what it is shown as in the 3D person view (three/shopKinds.ts)
 }
 export interface Lease {
   leaseId: number; tenantId: number; unitId: string; unitNumber: string; unitSize: number | null; floorName: string; floorKey: string;

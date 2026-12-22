@@ -559,6 +559,32 @@ run('API against seeded database', () => {
     expect((await put({ theme: 'classic', buttonStyle: 'solid' }, cash)).statusCode).toBe(403);
   });
 
+  it('what a unit is shown as in the 3D: empty until somebody says it, then everywhere, only known kinds', async () => {
+    type U = { id: string; unitNumber: string; shopType: string | null; equipment: string | null };
+    const unit = async (no: string) => ((await get('/api/v1/units')).json() as U[]).find((u) => u.unitNumber === no)!;
+    const visitor = async () => {
+      const qr = (await post('/api/v1/qr-access', { label: 'Shop kinds' })).json();
+      const h = { authorization: `Bearer ${(await app.inject({ method: 'POST', url: '/api/v1/auth/qr', payload: { token: qr.token } })).json().token}` };
+      return ((await app.inject({ method: 'GET', url: '/api/v1/visitor/overview', headers: h })).json().units as { unitNumber: string; shopType: string | null }[]).find((u) => u.unitNumber === '204')!.shopType;
+    };
+    const inStatus = async () => (await get('/api/v1/buildings/destabet/unit-status')).json().units['204'].shopType;
+    const u = await unit('204');
+    expect([u.shopType, await inStatus(), await visitor()]).toEqual([null, null, null]);   // the 3D shows an example, and says so
+    expect((await patch(`/api/v1/units/${u.id}`, { shopType: 'barber' })).statusCode).toBe(200);
+    expect([(await unit('204')).shopType, await inStatus(), await visitor()]).toEqual(['barber', 'barber', 'barber']);
+    expect((await patch(`/api/v1/units/${u.id}`, { equipment: 'Two mirrors' })).statusCode).toBe(200);
+    expect(await unit('204')).toMatchObject({ shopType: 'barber', equipment: 'Two mirrors' });   // another change leaves it alone
+    expect((await patch(`/api/v1/units/${u.id}`, { shopType: 'casino' })).statusCode).toBe(400);
+    expect((await patch(`/api/v1/units/${u.id}`, { shopType: null })).statusCode).toBe(200);
+    expect((await unit('204')).shopType).toBeNull();
+    const floor = ((await get('/api/v1/floors')).json() as { id: string; name: string }[]).find((f) => f.name === 'Ground Floor')!;
+    const made = await post('/api/v1/units', { floorId: floor.id, unitNumber: 'G77', rentGross: 5000, shopType: 'bank' });
+    expect(made.statusCode, made.body).toBe(201);
+    expect((await unit('G77')).shopType).toBe('bank');
+    const gate = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'gate1', password: 'gate-password-1' } });
+    expect((await app.inject({ method: 'PATCH', url: `/api/v1/units/${u.id}`, headers: { authorization: `Bearer ${gate.json().token}` }, payload: { shopType: 'bank' } })).statusCode).toBe(403);
+  });
+
   it('calendar endpoint', async () => {
     const r = (await app.inject({ method: 'GET', url: '/api/v1/calendar/convert?ey=2019&em=4&ed=7' })).json();
     expect(r.gregorian).toBe('2026-12-16');

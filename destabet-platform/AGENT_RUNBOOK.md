@@ -102,7 +102,7 @@ Seed facts you should see:
 ```bash
 scripts/test_api.sh                 # runs tsc + vitest in a node container against the compose Postgres
 ```
-**GATE 3:** `Test Files 2 passed`, `Tests 82 passed`. The integration tests create and drop their own database; they never touch the app data.
+**GATE 3:** `Test Files 2 passed`, `Tests 83 passed`. The integration tests create and drop their own database; they never touch the app data.
 
 ---
 
@@ -129,6 +129,7 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
 - [ ] **Walk inside + Night** (`docs/WALK_AND_NIGHT.md`, "Check after a deploy"):
   - Dashboard → Walk inside starts at the main door; two clicks on the floor walk you into the alley.
   - Lift → 2 lands on the corridor, not inside a shop.
+  - Floor 3 → click a unit → **Inside**: a furnished room, marked "example"; choose another kind under "shown as", **Save for this unit**, reload: it stays.
   - Night: lamps glow, and the sign boards glow but stay blank. Day goes back.
   - Numbers ticked while walking: the numbers are on the shop walls near you.
   - The QR page on a phone: Walk inside, tap, drag, lift, Night, Stop walking.
@@ -309,7 +310,7 @@ How mobile picking works: `<model-viewer>` cannot pick nodes, so taps are resolv
 | Bills | `POST /leases/:id/bill-payments` |
 | Penalties | `GET /penalties`, `POST /penalties/generate` (returns counts), `PATCH /penalties/:id` (`negotiate`, `approve`, `pay`, `waive`, `cancel`) |
 | Parking | `GET/POST /parking`, `POST /parking/:id/exit` |
-| 3D | `GET/POST /buildings/:code/model`, `GET /buildings/:code/layout`, `GET /buildings/:code/unit-status`, `GET /buildings/:code/units/:n/summary` |
+| 3D | what a unit is shown as: `shopType` in `/units` and `unit-status` (docs/WALK_AND_NIGHT.md) · `GET/POST /buildings/:code/model`, `GET /buildings/:code/layout`, `GET /buildings/:code/unit-status`, `GET /buildings/:code/units/:n/summary` |
 | 3D map edits | `GET /buildings/:code/map`, `PUT /buildings/:code/map/links`, `POST /buildings/:code/map/shapes`, `PUT/DELETE /buildings/:code/map/shapes/:id` (docs/MAP_EDITING.md) |
 | Dashboard | `GET /dashboard` (counts, late payers, parking, money this month) |
 | Parking (customers, tariff) | `GET/PUT /parking/tariff`, `GET/POST/DELETE /parking/vehicles`, `GET /parking/:id/fee` (docs/PARKING.md) |

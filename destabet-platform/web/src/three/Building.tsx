@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import { floorOrder, mergeStatic } from './batch';
+import { mergeStatic } from './batch';
+import { floorOrder } from './floors';
 import { Labels, thickEdges, type Label } from './labels';
-import { receiveAir, rigOf } from './light';
+import { notInRoom, receiveAir, rigOf } from './light';
 import { modelShown, useModel } from './loadModel';
 import { buildingModel, isShown, resolvePick, type BuildingModel, type Pick } from './model';
-import type { Side } from './rooms';
+import type { Fit, Side } from './rooms';
+import { exampleKind, type ShopKind } from './shopKinds';
 import { NIGHT, NIGHT_BG, applyNight, patchLitWindows, reflections, patchPanes } from './Night';
 import { WalkController, type WalkFloor, type WalkRequest, type WalkRooms } from './Walk';
 
@@ -36,7 +38,7 @@ export const LOOKS: { id: Look; label: string; bg: string; back: string }[] = [
   { id: 'night', label: 'Night', bg: NIGHT_BG, back: NIGHT_BG },
 ];
 const NAVY = '#1b2c52';
-const NO_LINKS: MapLink[] = [], NO_SHAPES: MapShape[] = [];   // always the same empty lists: a new one each time would redo the work that depends on them
+const NO_LINKS: MapLink[] = [], NO_SHAPES: MapShape[] = [], NO_KINDS: Record<string, ShopKind> = {};   // always the same empty lists: a new one each time would redo the work that depends on them
 /** Map editor tints: blue keeps its number, amber joins it, red goes off the map. */
 const MARK = { keep: '#2563eb', join: '#f59e0b', remove: '#dc2626' } as const;
 const WHITE = new THREE.Color('#ffffff'), SLAB_BLUE = new THREE.Color('#24375f');
@@ -125,10 +127,11 @@ function useReady(object: THREE.Object3D, onReady?: () => void) {
 
 export function Building({ url, status, selected, cutawayAbove, hideShell, onPick, onInfo, palette = STATUS_COLORS,
   links = NO_LINKS, shapes = NO_SHAPES, draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null,
-  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover }: {
+  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover, kinds = NO_KINDS }: {
   look?: Look;
   walk?: WalkRequest | null;     // eye-level walk through the building (three/Walk.tsx); null = the usual view
-  onWalk?: (floorKey: string, unit: string | null) => void; // the floor the walk is on, and the unit one is in
+  onWalk?: (floorKey: string, unit: string | null, open: string | null) => void; // the floor the walk is on, the unit one is in, and the one that is open (in front of one, or the same)
+  kinds?: Record<string, ShopKind>; // the business in a unit, seen when one stands in front of it; not in here = an example (three/shopKinds.ts)
   onSides?: (sides: Side[]) => void; // the chosen unit can be seen in person from here (its doors, inside), the best place first
   onHover?: (h: Hover | null) => void; // the unit under the mouse (computers only); without it nothing lights up
   planFloor?: string | null;     // drawing: look straight down on this floor, with a 1 m grid
@@ -165,7 +168,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
 
   useLayoutEffect(() => {   // once per view: what the materials can do beyond three.js
     for (const m of model.materials()) {
-      receiveAir(m);
+      receiveAir(m); if (/^MAT_SHOP_INTERIOR/.test(m.name)) notInRoom(m);
       if (m.transparent) m.forceSinglePass = true;   // panes are thin: one draw, not back and front apart
       if (m.map) m.map.anisotropy = gl.capabilities.getMaxAnisotropy();   // facade photos stay sharp at a flat angle
     }
@@ -194,7 +197,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   const facadeOn = walking || !hideShell;
   const lines = look === 'sharp' || look === 'blueprint';
   const cutAt = rank === Infinity ? Infinity : model.floors.get(cutawayAbove!)?.top ?? Infinity, cutOn = facadeOn && Number.isFinite(cutAt);
-  const relight = () => rigOf(stage)?.refresh({ facade: model.facade, inside: model.casters(), box: model.box, facadeOn, cut: cutOn ? cut : null });
+  const relight = (wait?: number) => rigOf(stage)?.refresh({ facade: model.facade, inside: model.casters(), box: model.box, facadeOn, cut: cutOn ? cut : null, wait });
   useLayoutEffect(() => {
     const hidden = new Set([...model.pieces.keys()].filter((p) => shownAs(p) === null));
     for (const [k, p] of model.pieces) for (const m of p.meshes) m.visible = !hidden.has(k);
@@ -231,9 +234,8 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     const onSelFloor = selected?.kind === 'floor' && model.pieces.get(piece)?.floorKey === selected.floorKey;
     const over = hover.current === unit ? 0.14 : 0;
     // night: each unit glows softly in its status colour (less up close)
-    const let_ = st !== 'free' && st !== 'unknown';
-    if (night && !isSel && !onSelFloor) model.units.paint(piece, c, c, (walking ? 0.03 : 0.28) + over * 2, let_);
-    else model.units.paint(piece, c, WHITE, (isSel ? 0.22 : onSelFloor && !walking ? 0.08 : 0) + over, let_);
+    if (night && !isSel && !onSelFloor) model.units.paint(piece, c, c, (walking ? 0.03 : 0.28) + over * 2);
+    else model.units.paint(piece, c, WHITE, (isSel ? 0.22 : onSelFloor && !walking ? 0.08 : 0) + over);
   };
   const latest = useRef({ paint, shownAs, onHover, status });
   latest.current = { paint, shownAs, onHover, status };
@@ -252,14 +254,36 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   const unitOfKey = (key: string) => (key.startsWith('shape:') ? shapes.find((s) => s.id === key.slice(6))?.unitNumber ?? null : shownAs(key));
   const doorsOf = (unit: string) => { const r = rooms(); return r.keys().filter((k) => unitOfKey(k) === unit).flatMap((k) => r.doors(k).map((d) => ({ ...d, floorKey: r.floorOf(k)! }))); };
   const [opened, setOpened] = useState<string | null>(null);   // the unit that is a real room now (only while walking)
-  const openRoom = (unit: string | null) => {
-    const st = unit ? status[unit] ?? 'unknown' : 'unknown', r = rooms(), keys = unit ? r.keys().filter((k) => unitOfKey(k) === unit) : [];
-    model.openRoom(keys, { status: new THREE.Color(palette[st] ?? palette.unknown ?? '#cccccc'), let: st !== 'free' && st !== 'unknown', office: keys.some((k) => floorOrder(r.floorOf(k)!) >= 5), seed: unit ?? '' });
+  // What is in it: downloaded when a walk begins and put in when somebody stands in front of a shop; until then, or if
+  // the download fails, the room is empty.
+  const fits = useRef(new Map<ShopKind, Fit | null>()), inside = useRef<{ unit: string | null; kind: ShopKind; ready: Parameters<WalkRooms['open']>[1]; as: unknown[] }>({ unit: null, kind: 'empty', ready: () => {}, as: [] });
+  const fetchFit = (kind: ShopKind) => import('./shops').then((m) => m.fitFor(kind)).then((f) => { fits.current.set(kind, f); return f; });
+  const openRoom = (unit: string | null, ready = inside.current.ready) => {
+    const r = rooms(), keys = unit ? r.keys().filter((k) => unitOfKey(k) === unit) : [], st = unit ? status[unit] ?? 'unknown' : 'unknown';
+    const kind = !unit || !keys.length ? 'empty' : kinds[unit] ?? exampleKind(r.floorOf(keys[0])!, unit), again = unit !== null && inside.current.unit === unit;
+    const colour = palette[st] ?? palette.unknown ?? '#cccccc', as = [kind, colour, model, linkOf, shapes];
+    if (again && as.every((x, i) => x === inside.current.as[i])) { inside.current.ready = ready; return; }   // nothing one can see has changed
+    const show = (fit: Fit | null) => {
+      ready(model.openRoom(keys, { status: new THREE.Color(colour), seed: unit ?? '', fit }));
+      relight(700);   // its shadow at once, the light from the sky once one stands still
+      invalidate();
+    };
+    inside.current = { unit, kind, ready, as };
     setOpened(unit);
-    relight();
-    invalidate();
+    const fit = fits.current.get(kind);
+    if (fit !== undefined || kind === 'empty') { show(fit ?? null); return; }
+    if (!again) show(null);
+    fetchFit(kind).then((f) => { if (inside.current.unit === unit && inside.current.kind === kind && f) show(f); }, () => {});
   };
-  useLayoutEffect(() => { if (opened) openRoom(opened); }, [status, palette, linkOf, shapes]);   // its tenant came or went while someone stands in it
+  useLayoutEffect(() => { if (opened) openRoom(opened); }, [status, palette, linkOf, shapes, kinds]);   // changed while someone stands at it: its tenant, its business
+  useEffect(() => {   // a walk begins: all of it is fetched while the page has nothing else to do
+    if (!walking) return;
+    const all = [...new Set([...model.pieces].map(([p, { floorKey }]) => { const u = shownAs(p); return u ? kinds[u] ?? exampleKind(floorKey, u) : 'empty'; }))].filter((k) => k !== 'empty' && !fits.current.has(k));
+    let on = true;
+    const next = () => { const k = all.shift(); if (on && k) fetchFit(k).then(() => { timer = window.setTimeout(next, 200); }, () => {}); };
+    let timer = window.setTimeout(next, 600);
+    return () => { on = false; clearTimeout(timer); };
+  }, [walking, model]);
   const visit: WalkRooms = {
     ways: (floorKey) => rooms().ways(floorKey, unitOfKey),
     open: openRoom,
@@ -453,7 +477,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
         onPointerMove={onFloorPointerMove ? (e: ThreeEvent<PointerEvent>) => { const fp = floorPointOf(e); if (fp) onFloorPointerMove(fp); } : undefined}
         onPointerUp={onFloorPointerUp ? () => { onFloorPointerUp(); } : undefined}
       />
-      {walk && <WalkController root={scene} floors={walkFloors} req={walk} rooms={visit} onAt={(k, u) => { walkFloor.current = k; onWalk?.(k, u); }} />}
+      {walk && <WalkController root={scene} floors={walkFloors} req={walk} rooms={visit} onAt={(k, u, o) => { walkFloor.current = k; onWalk?.(k, u, o); }} />}
       {ready && tags && <primitive object={tags.t.mesh} />}
       {ready && chosen && chosen !== opened && <UnitEdges model={model} pieces={piecesOf(chosen)} shapes={shapesOf(chosen)} color={dark ? '#ffffff' : '#0b1b33'} width={3} />}
       {ready && over && over !== chosen && <UnitEdges model={model} pieces={piecesOf(over)} shapes={shapesOf(over)} color={dark ? '#dbe6ff' : '#2a3f63'} width={1.5} />}

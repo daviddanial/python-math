@@ -165,11 +165,11 @@ export function publicRoutes(app: FastifyInstance, db: Db, companyCode: string) 
     if (!b) throw new HttpError(404, 'not_found', 'No building yet');
     const model = (await db.query(
       `SELECT url, version, geometry_source AS "geometrySource" FROM model_asset WHERE building_id = $1 AND is_active`, [b.id])).rows[0] ?? null;
-    // Only free units carry size and rent; everything else is just "not available". No tenant data at all.
+    // Only free units carry size and rent; everything else is just "not available". No tenant data at all (the kind of shop is what anybody passing by sees).
     const units = (await db.query(
       `SELECT s.unit_number AS "unitNumber", f.floor_key AS "floorKey", f.name AS "floorName", (s.status = 'free') AS available,
               CASE WHEN s.status = 'free' THEN u.size_m2 END AS "sizeM2",
-              CASE WHEN s.status = 'free' AND $2 THEN u.rent_gross END AS "rentWithVat"
+              CASE WHEN s.status = 'free' AND $2 THEN u.rent_gross END AS "rentWithVat", u.shop_type AS "shopType"
          FROM unit_status s JOIN unit u ON u.id = s.id JOIN floor f ON f.id = s.floor_id
         WHERE s.building_id = $1 AND f.deleted_at IS NULL ORDER BY f.sort_order, s.unit_number`, [b.id, c.showRent])).rows;
     const floors = (await db.query(

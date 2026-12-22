@@ -9,7 +9,8 @@ import { Picture } from '../three/Picture';
 import { ModelProgress, Stage } from '../three/Stage';
 import { RefitOnExit } from '../three/Walk';
 import type { Side } from '../three/rooms';
-import { InPerson, LiftStrip, WalkPanel, useWalk } from '../three/WalkPanel';
+import { isShopKind, type ShopKind } from '../three/shopKinds';
+import { InPerson, LiftStrip, ModelCredits, ShownAs, WalkPanel, useWalk } from '../three/WalkPanel';
 import { ErrorBox, ModelBoundary } from '../ui';
 
 /**
@@ -24,7 +25,7 @@ interface Overview {
   model: { url: string; geometrySource: string } | null;
   map?: { links: MapLink[]; shapes: MapShape[] };
   floors: { floorKey: string; name: string; total: number; free: number }[];
-  units: { unitNumber: string; floorKey: string; floorName: string; available: boolean; sizeM2: number | null; rentWithVat: number | null }[];
+  units: { unitNumber: string; floorKey: string; floorName: string; available: boolean; sizeM2: number | null; rentWithVat: number | null; shopType?: string | null }[];
   parking: { freeMinutes: number; firstHour: number; perExtraHour: number | null; dailyMax: number | null; capacity: number | null; telebirrMerchant: string | null } | null;
 }
 
@@ -72,6 +73,8 @@ export function Visitor({ token }: { token: string | null }) {
   }, [token]);
 
   const status = useMemo(() => Object.fromEntries((o?.units ?? []).map((u) => [u.unitNumber, (u.available ? 'free' : 'unknown') as DisplayStatus])), [o]);
+  const shops = useMemo<Record<string, ShopKind>>(() => Object.fromEntries((o?.units ?? []).flatMap((u) => (isShopKind(u.shopType) ? [[u.unitNumber, u.shopType]] : []))), [o]);
+  const kinds = useMemo(() => ({ ...shops, ...walk.tried }), [shops, walk.tried]);
   const free = (o?.units ?? []).filter((u) => u.available && (!floor || u.floorKey === floor));
   const sel = pick?.kind === 'unit' ? o?.units.find((u) => u.unitNumber === pick.unitNumber) : null;
   const choose = (n: string, fk: string) => setPick({ kind: 'unit', unitNumber: n, floorKey: fk });
@@ -126,7 +129,7 @@ export function Visitor({ token }: { token: string | null }) {
                 <Suspense fallback={null}>
                   <Bounds fit clip observe={!walk.walking} margin={1.05}>
                     <Building url={o.model.url} links={o.map?.links} shapes={o.map?.shapes} status={status} palette={PALETTE} selected={pick} cutawayAbove={floor || null} hideShell
-                      look={night ? 'night' : 'soft'} walk={walk.req} onWalk={walk.onAt} onSides={setSides}
+                      look={night ? 'night' : 'soft'} walk={walk.req} onWalk={walk.onAt} kinds={kinds} onSides={setSides}
                       onPick={(p) => setPick(p && p.kind === 'unit' && status[p.unitNumber] === 'free' ? p : null)} />
                     <RefitOnExit walking={walk.walking} />
                   </Bounds>
@@ -147,7 +150,10 @@ export function Visitor({ token }: { token: string | null }) {
             {walk.walking && <>
               <LiftStrip floors={o.floors} current={walk.floor} onLift={walk.lift} />
               <WalkPanel floorName={o.floors.find((f) => f.floorKey === walk.floor)?.name} unit={walk.unit} night={night} onNight={() => setNight(!night)}
-                onHome={walk.home} onStop={walk.stop} fullScreenOf={stageRef}>{inPerson}</WalkPanel>
+                onHome={walk.home} onStop={walk.stop} fullScreenOf={stageRef}>
+                {walk.open && walk.floor && <ShownAs unit={walk.open} floorKey={walk.floor} stored={shops[walk.open]} tried={walk.tried[walk.open]} onTry={walk.show} />}
+                {inPerson}</WalkPanel>
+              <ModelCredits />
             </>}
           </div>
           <aside className={`v-sheet ${sheet}`} aria-label="Free shops">
