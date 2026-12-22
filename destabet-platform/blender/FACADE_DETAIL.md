@@ -51,9 +51,19 @@ For Bole Medhanialem: `projects/medhanialem/facade_spec.yaml`.
 | `SHOP_<FLOOR>_<nn>` (child of `FLR_<key>`) | **one per shop**: perimeter and division frames, clear glass, double door with pull handles, clerestory, bulkhead, shallow lit display | `FACADE_KIT_Shopfronts` |
 | `SIGN_SHOP_<FLOOR>_<nn>` | its blank sign board | 〃 |
 | `GUIDE_PodiumFront` | the front as an editable **Bezier** curve (`REF_FACADE_GUIDES`, never exported) | |
+| `SHELL_Tip_*`, `SHELL_Tower_PunchedWindows`, `SHELL_Tower_FireStair`, `…_Back` | the white tip block at the right end, the tower's right side with punched windows and the round fire-escape cage, the back mirroring the front (`tip:`, `tower:`) | |
+| `SHELL_Entrance_Steps`, `…Piers`, `…Column`, `…Frames`, `…Glass`, `…Lamp`, `…CanopyFrames`, `…CanopyGlass` | **main door** (`entrance:`): black granite landing and steps with glass handrails, grey granite piers, round polished granite column, recessed glass front with a double door, white soffit with a dome lamp, the teal glass box over it. The gallery railing, slab edge and white column stop there | `FACADE_KIT_Entrance` |
 
-There is one object per family, with few materials, so the three.js scene stays at about 500 draw calls.
-Medhanialem: 1.7 MB GLB, about 140 k triangles.
+`blender/interior_kit.py` runs after the kit (same spec) and adds what the dashboard shows when one floor is chosen:
+`INT_<floor>_AtriumEdge` / `…AtriumRailGlass` / `…Columns`, `SHELL_Podium_Skylight*` (glass vault + pendants), the striped
+marble on the corridors, and the **entrance alley** `INT_<floor>_Alley*` (`entrance.alley:`): checkerboard floor, white
+ceiling (faces down, so it never hides the floor seen from above), dome lamps in two rows on square ceiling boxes, glass
+shop fronts both sides, glass display kiosks, a blank wall panel and a blank band across the end. `INT_` objects are
+`kind: "interior"`, hide with their floor and never take clicks. The alley itself comes from the layout:
+`cad/rough_to_layout.py` writes `floors[].entrance.alley` for the rough spec's `entrance: {centre_x_m, width_m, floors}`.
+
+There is one object per family, with few materials, so the three.js scene stays under about 1,000 draw calls.
+Medhanialem (2026-12-22, with the tip, interior and entrance): about 2.8 MB GLB, 210 k triangles, 910 primitives (draw calls).
 Shops are separate objects so they can be clicked.
 
 **Shop ↔ unit.** With `shops.modules: per_unit`, each stretch of the front where one unit stands behind the glass becomes one shop.
@@ -72,6 +82,8 @@ Shopfronts follow the units, so with the real unit list the shopfronts move to t
 | `MAT_SLAB_EDGE`, `MAT_SHOP_FASCIA` | near-black edges and bulkheads |
 | `MAT_SOFFIT_COPPER` | brown/copper overhang underside |
 | `MAT_DOWNLIGHT`, `MAT_SOFFIT_INSET_LIGHT`, `MAT_SHOP_INTERIOR` | emissive (strip lights, lit shops) |
+| `MAT_GRANITE_BLACK`, `MAT_GRANITE_GREY`, `MAT_GRANITE_POLISHED` | polished black steps; speckled grey piers and round column (small speckle textures **drawn by the kit**, ~8 KB each, no photo) |
+| `MAT_ALLEY_CHECKER`, `MAT_PENDANT_DOME_*`, `MAT_KIOSK_GLASS` | alley floor (drawn 2 × 2 checker texture), amber / pale yellow glowing lamp domes, clear kiosk glass |
 
 The glass must reflect in three.js. The app gives facade materials a sky reflection map made in the browser:
 `skyEnv()` in `web/src/three/Building.tsx`, with no HDR download. Unit colours are left untouched.
@@ -108,7 +120,7 @@ The photos themselves are kept out of git too (`.gitignore`: `projects/*/photos/
 - `medhanialem.blend`: open in desktop Blender (collections `FACADE_KIT_*`, Bezier `GUIDE_PodiumFront`);
 - `medhanialem_demo.glb`: the optimized app model (what `scripts/project.sh medhanialem model` publishes without Blender);
 - `facade_report.md`: every value with its source;
-- `renders/`: the 7 views above.
+- `renders/`: the 7 views above, plus `entrance_street`, `entrance_three_quarter` and `alley_inside` (the main door and the alley behind it).
 
 ## 5. Check before publishing
 

@@ -102,7 +102,7 @@ Seed facts you should see:
 ```bash
 scripts/test_api.sh                 # runs tsc + vitest in a node container against the compose Postgres
 ```
-**GATE 3:** `Test Files 2 passed`, `Tests 75 passed`. The integration tests create and drop their own database; they never touch the app data.
+**GATE 3:** `Test Files 2 passed`, `Tests 82 passed`. The integration tests create and drop their own database; they never touch the app data.
 
 ---
 
@@ -116,7 +116,7 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
 - [ ] **Settings → Login page photos**: upload 3 photos of the building (your own, no faces/plates). Log out: they cross-fade on the login page (and in the mobile app's login screen).
 - [ ] **Settings → QR codes**: make one, open its Preview link in a private window: free shops only (green in 3D), contact button, no tenant names.
 - [ ] **Settings → Parking rules** + **Parking → Customer cars**: a registered plate is "customer" (free with pass), others pay the tariff; telebirr transaction ID can be stored at exit.
-- [ ] **Units → + Add** a unit → "Put on 3D map" → Draw a shape on its floor → Save; it shows in its status colour. Link pieces: give a piece to another unit, then "Put back".
+- [ ] **Units → + Add** a unit → "Put on 3D map" → the editor opens on **Draw a new unit** with it chosen → floor, Rectangle, two clicks → **Save as unit …**; it shows in its status colour. Then **Merge shops** (blue = keeps its number, amber = joins) → Merge → **Undo**; **Remove from the map** → Remove → Ctrl+Z. Steps and keys: `docs/MAP_EDITING.md`.
 - [ ] **Settings → SMS reminders**: Preview today lists the expected reminders; Send test to your own phone (queued without a gateway); Download CSV opens.
   With a gateway set in `.env` (docs/SMS.md) the test SMS arrives.
 - [ ] **Owner's UI picks (005)**:
@@ -228,6 +228,23 @@ put a `facade_spec.yaml` next to the rough spec. `scripts/build_3d.sh --rough` t
 the report `3d-build/<code>_facade_report.md` lists them. Check with `blender/render_views.py` + `tools/compare_sheet.py`.
 Medhanialem is ready-made: `projects/medhanialem/facade_spec.yaml`, results in `projects/medhanialem/3d/`.
 `validate.mjs` then says `OK: N units, M shop fronts`; in the app a shopfront click opens its unit.
+
+Medhanialem's spec also has (owner photos 2026-12-21/22, details in `blender/FACADE_DETAIL.md` §2):
+- `tip:` the white block at the right end; `tower:` punched windows, fire stair, `back_mirrors_front` (360° from floors 6 to 10);
+- `entrance:` the main door under the tower (steps, granite piers and round column, glass box with soffit and lamp).
+  WHERE it is lives in the rough spec `entrance: {centre_x_m, width_m, floors}`: that floor's street-side shops leave an
+  alley to the hall (same units, narrower shops);
+- `interior:` + `entrance.alley:` read by **`blender/interior_kit.py`** (step 4b, right after the facade kit): atrium edge,
+  railings, columns, glass vault, striped marble, and the alley (checkerboard floor, dome lamps, glass kiosks). Its objects
+  are `INT_*`, hide with their floor and never take clicks. With real Blender it needs `facade_spec.json` next to the yaml
+  (Blender has no PyYAML): regenerate it after editing the yaml:
+  `python3 -c "import yaml,json;json.dump(yaml.safe_load(open('projects/medhanialem/facade_spec.yaml')),open('projects/medhanialem/facade_spec.json','w'),indent=1,ensure_ascii=False)"`.
+- **Surroundings:** `projects/<name>/3d/site.glb` (Sculta → Blender, or `cad/surroundings_from_osm.py`) is compressed by
+  `tools/optimize_site.mjs` and published as `<code>_site.glb` next to the model (step 7; `SITE_GLB=none` leaves it out).
+  The 3D view loads it with `?v=<model version>` so a new version is never served from the cache.
+- **`draft_revision`** in `rough_spec.draft.yaml`: when it is higher than the one in `rough_spec.yaml`,
+  `scripts/project.sh <name> model` makes `rough_spec.yaml` from the draft again (the old one is kept as
+  `rough_spec.yaml.bak`). Raise it whenever you change the draft, or your change never reaches the model.
 
 **Never use** `gltf-transform optimize` with default options, `join`, `flatten`, `palette`, or material `dedup` on this model. They merge or re-parent unit meshes and break click-to-unit. `validate.mjs` catches this.
 

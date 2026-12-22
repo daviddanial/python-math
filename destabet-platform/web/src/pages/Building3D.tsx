@@ -68,7 +68,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const [modelUnits, setModelUnits] = useState<string[]>([]);
   const [siteUrl, setSiteUrl] = useState<string | null>(null);
   const [showSite, setShowSite] = useState(true);
-  const [showLabels, setShowLabels] = useState(true);   // red unit numbers + floor names on the 3D model
+  const [showLabels, setShowLabels] = useState(false);  // red unit numbers + floor names on the 3D model: off until ticked (owner, 2026-12-22)
   useEffect(() => { // Sculta site model (roads, kerbs, islands, neighbours), if published next to the building model
     const u = model.data?.url; if (!u) return;
     const su = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_site.glb');
