@@ -1,0 +1,30 @@
+# Shop types for the demo units — INVENTED (preview sheet, 2026-12-22), not management's list.
+# Hermes transcribed these from the job-8 preview contact sheet (phase 1 of the shop-contents work).
+# The type cycles nails → menswear → womenswear → barber → hair → beauty. Replace when the owner gives the real list.
+unit,shop_type
+101,nails
+102,menswear
+103,womenswear
+104,barber
+105,hair
+106,beauty
+107,nails
+108,menswear
+109,womenswear
+110,barber
+111,hair
+112,beauty
+113,nails
+114,menswear
+115,womenswear
+116,barber
+117,hair
+118,beauty
+119,nails
+120,menswear
+121,womenswear
+122,barber
+123,hair
+124,beauty
+125,nails
+126,menswear
