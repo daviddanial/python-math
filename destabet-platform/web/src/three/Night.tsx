@@ -1,16 +1,13 @@
 import * as THREE from 'three';
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { addPatch } from './gpu';
 
 /**
+ * The sky by day and by night, and what the glass reflects. No picture is downloaded for any of it: the browser makes them.
  * Night time (owner's night photo of the front, 3d-build/facade_south_front_night.jpg): a dark sky with stars, every shop
  * front lit warm, the blank sign boards glowing, the lamps and downlights bright, offices lit here and there in the tower
- * and the neighbours, and a soft glow round the lights (bloom). Nothing is downloaded: the sky, the reflections and the
- * lit windows are made in the browser. Day stays exactly as it was.
+ * and the neighbours, and a soft glow round the lights (three/bloom.ts).
  */
 
 /** Sky colours from the zenith down to the ground (the dome and the glass reflections use the same ones). */
@@ -28,38 +25,51 @@ function skyColor(night: boolean, y: number) {   // y: -1 (straight down) … 1 
   return y < 0.25 ? hor.lerp(mid, y / 0.25) : mid.lerp(top, Math.min(1, (y - 0.25) / 0.75));
 }
 
-function skyDomeGeometry(night: boolean) {
+function skyDomeGeometry(night: boolean, pale = 0) {
   const geo = new THREE.SphereGeometry(1, 48, 24);
-  const pos = geo.getAttribute('position'), col: number[] = [];
-  for (let i = 0; i < pos.count; i++) { const c = skyColor(night, pos.getY(i)); col.push(c.r, c.g, c.b); }
+  const pos = geo.getAttribute('position'), col: number[] = [], white = new THREE.Color('#e4e9ee');
+  for (let i = 0; i < pos.count; i++) { const c = skyColor(night, pos.getY(i)).lerp(white, pale); col.push(c.r, c.g, c.b); }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return geo;
 }
 
-/** Night reflections for glass and metal: the night sky with a moon and warm city light along the horizon. */
-const nightEnvs = new WeakMap<THREE.WebGLRenderer, THREE.Texture>();
-export function nightEnv(gl: THREE.WebGLRenderer) {
-  let t = nightEnvs.get(gl);
-  if (t) return t;
-  const geo = skyDomeGeometry(true);
-  const sky = new THREE.Scene();
-  sky.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-  sky.scale.setScalar(100);
-  const glowGeo = new THREE.SphereGeometry(3, 12, 6);
-  const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.35, 0.6) });
-  for (let i = 0; i < 14; i++) {   // street and shop light around the horizon
-    const a = (i / 14) * Math.PI * 2 + 0.3 * Math.sin(i * 7.1), m = new THREE.Mesh(glowGeo, glowMat);
-    m.position.set(Math.cos(a) * 90, 2 + 4 * Math.abs(Math.sin(i * 3.3)), Math.sin(a) * 90);
-    m.scale.set(2.2, 0.5, 2.2);
+/**
+ * What glass, metal and polished stone reflect, made once per renderer. By day: the sky, the sun and a skyline of pale
+ * buildings, so the curtain wall shows a city and not just a smooth blend. By night: the night sky with a moon and warm
+ * street light along the horizon. Only facade materials get it, so unit colours stay exactly as set.
+ */
+const envs = { day: new WeakMap<THREE.WebGLRenderer, THREE.Texture>(), night: new WeakMap<THREE.WebGLRenderer, THREE.Texture>() };
+export function reflections(gl: THREE.WebGLRenderer, night: boolean) {
+  const kept = envs[night ? 'night' : 'day'], known = kept.get(gl);
+  if (known) return known;
+  const sky = new THREE.Scene(), geos: THREE.BufferGeometry[] = [skyDomeGeometry(night, night ? 0 : 0.4)];   // paler than the sky itself, or black stone turns navy
+  sky.add(new THREE.Mesh(geos[0], new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  sky.children[0].scale.setScalar(100);
+  const put = (g: THREE.BufferGeometry, color: THREE.ColorRepresentation, x: number, y: number, z: number, scale = [1, 1, 1], turn = 0) => {
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color }));
+    m.position.set(x, y, z); m.scale.set(scale[0], scale[1], scale[2]); m.rotation.y = turn;
+    if (!geos.includes(g)) geos.push(g);
     sky.add(m);
+  };
+  if (night) {
+    const lamp = new THREE.SphereGeometry(3, 12, 6), warm = new THREE.Color(2.2, 1.35, 0.6);
+    for (let i = 0; i < 14; i++) {   // street and shop light around the horizon
+      const a = (i / 14) * Math.PI * 2 + 0.3 * Math.sin(i * 7.1);
+      put(lamp, warm, Math.cos(a) * 90, 2 + 4 * Math.abs(Math.sin(i * 3.3)), Math.sin(a) * 90, [2.2, 0.5, 2.2]);
+    }
+    put(new THREE.SphereGeometry(4, 16, 8), new THREE.Color(2.4, 2.4, 2.6), -45, 70, -40);
+  } else {
+    const box = new THREE.BoxGeometry(1, 1, 1), tones = ['#c9c4ba', '#aeb4ba', '#8d97a1', '#d8d3c8', '#7e8b93', '#b9a894'];
+    for (let i = 0; i < 46; i++) {   // the skyline: always the same one
+      const r = (k: number) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+      const a = (i / 46) * Math.PI * 2, d = 62 + 26 * r(1), h = 5 + 17 * r(2) * r(3);
+      put(box, tones[i % tones.length], Math.cos(a) * d, h / 2 - 2, Math.sin(a) * d, [6 + 7 * r(4), h, 6], -a);
+    }
+    put(new THREE.SphereGeometry(6, 16, 8), new THREE.Color(9, 8.4, 7.2), -42, 62, 48);   // the sun, where light.tsx has it
   }
-  const moon = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.4, 2.6) }));
-  moon.position.set(-45, 70, -40);
-  sky.add(moon);
-  const pm = new THREE.PMREMGenerator(gl);
-  t = pm.fromScene(sky, 0.02).texture;
-  pm.dispose(); geo.dispose(); glowGeo.dispose();
-  nightEnvs.set(gl, t);
+  const pm = new THREE.PMREMGenerator(gl), t = pm.fromScene(sky, night ? 0.02 : 0.006).texture;
+  pm.dispose(); geos.forEach((g) => g.dispose());
+  kept.set(gl, t);
   return t;
 }
 
@@ -68,7 +78,7 @@ export function SkyDome({ night }: { night: boolean }) {
   const camera = useThree((s) => s.camera);
   const sky = useMemo(() => {
     const g = new THREE.Group();
-    const dome = new THREE.Mesh(skyDomeGeometry(night), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }));
+    const dome = new THREE.Mesh(skyDomeGeometry(night), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, dithering: true }));
     dome.renderOrder = -1000;
     g.add(dome);
     if (night) {
@@ -100,41 +110,19 @@ export function SkyDome({ night }: { night: boolean }) {
   return <primitive object={sky} />;
 }
 
-/** The lights of the 3D view. Day is the look the app always had; night is moonlight plus a dim sky. */
-export function SceneLights({ night = false, hemi = 0.55 }: { night?: boolean; hemi?: number }) {
-  return night ? (
-    <>
-      <hemisphereLight args={['#8b9fd4', '#1d2029', 0.6]} />
-      <ambientLight intensity={0.22} color="#c9d4ff" />
-      <directionalLight position={[-30, 50, -20]} intensity={0.35} color="#b8c8ff" />
-    </>
-  ) : (
-    <>
-      <hemisphereLight args={['#ffffff', '#b9c2cf', hemi]} />
-      <ambientLight intensity={0.45} />
-      <directionalLight position={[20, 40, 10]} intensity={1.2} />
-    </>
-  );
-}
-
-/** Soft glow round everything brighter than white (lit shops, lamps, downlights). Mounted only at night. */
-export function NightBloom({ strength = 0.75, radius = 0.55, threshold = 1.0 }: { strength?: number; radius?: number; threshold?: number }) {
-  const gl = useThree((s) => s.gl);
-  const scene = useThree((s) => s.scene);
-  const camera = useThree((s) => s.camera);
-  const size = useThree((s) => s.size);
-  const composer = useMemo(() => {
-    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-    const c = new EffectComposer(gl, rt);
-    c.addPass(new RenderPass(scene, camera));
-    c.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), strength, radius, threshold));
-    c.addPass(new OutputPass());
-    return c;
-  }, [gl, scene, camera, strength, radius, threshold]);
-  useEffect(() => { composer.setPixelRatio(gl.getPixelRatio()); composer.setSize(size.width, size.height); }, [composer, gl, size]);
-  useEffect(() => () => composer.dispose(), [composer]);
-  useFrame(() => composer.render(), 1);   // priority 1: this renders the frame instead of the default render
-  return null;
+/** Curtain-wall panes are never set perfectly even: each one leans a hair differently, so the city breaks up in them pane by pane. */
+export function patchPanes(m: THREE.Material) {
+  addPatch(m, 'panes', (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPaneP; varying vec3 vPaneN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvPaneP = (modelMatrix * vec4(transformed, 1.0)).xyz; vPaneN = mat3(modelMatrix) * objectNormal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPaneP; varying vec3 vPaneN;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (abs(vPaneN.y) < 0.5) {
+          vec2 along = normalize(vec2(-vPaneN.z, vPaneN.x)), id = floor(vec2(dot(vPaneP.xz, along) / 1.5, vPaneP.y / 1.9));
+          vec2 lean = fract(sin(vec2(dot(id, vec2(12.9898, 78.233)), dot(id, vec2(39.346, 11.135)))) * 43758.5453) - 0.5;
+          normal = normalize(normal + (viewMatrix * vec4(along.x * lean.x * 0.07, lean.y * 0.05, along.y * lean.x * 0.07, 0.0)).xyz);
+        }`);
+  });
 }
 
 /** 1 at night: read by the lit-window shader of every patched material. */
@@ -148,10 +136,8 @@ export const NIGHT = { value: 0 };
  * Vertical faces only, so roofs and ground stay dark.
  */
 export function patchLitWindows(m: THREE.MeshStandardMaterial, kind: 'tower' | 'site') {
-  if (m.userData.litWindows) return;
-  m.userData.litWindows = kind;
   const [bay, storey, share, power] = kind === 'tower' ? ['1.5', '3.8', '0.42', '1.0'] : ['3.0', '3.3', '0.62', '0.55'];
-  m.onBeforeCompile = (shader) => {
+  addPatch(m, `lit-windows-${kind}`, (shader) => {
     shader.uniforms.uNight = NIGHT;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLitPos;\nvarying vec3 vLitN;')
@@ -170,9 +156,7 @@ export function patchLitWindows(m: THREE.MeshStandardMaterial, kind: 'tower' | '
           vec3 warm = mix(vec3(1.0, 0.78, 0.52), vec3(0.82, 0.9, 1.0), step(0.88, h));
           totalEmissiveRadiance += warm * lit * ${power} * (0.45 + 0.9 * fract(h * 13.0));
         }`);
-  };
-  m.customProgramCacheKey = () => `lit-windows-${kind}`;
-  m.needsUpdate = true;
+  });
 }
 
 /**
@@ -185,8 +169,8 @@ const NIGHT_LIGHT: { re: RegExp; color?: string; intensity?: number; times?: num
   { re: /^MAT_SHOP_INTERIOR/, color: '#ffd09a', intensity: 1.6 },        // every shop lit warm behind its glass
   { re: /^MAT_SIGN_BLANK_LIGHT/, own: 1.25 },                             // blank sign boards: lit boxes in their own colour
   { re: /^MAT_SIGN_BLANK/, own: 3.2 },
-  { re: /^MAT_PENDANT_DOME/, times: 2.4 },                                // the alley's dome lamps
-  { re: /^MAT_LAMP_WHITE/, color: '#fff1d6', intensity: 3 },              // the dome lamp at the main door
+  { re: /^MAT_PENDANT_DOME/, times: 1.5 },                                // the alley's dome lamps
+  { re: /^MAT_LAMP_WHITE/, color: '#fff1d6', intensity: 2 },              // the dome lamp at the main door
   { re: /^MAT_SOFFIT_INSET_LIGHT/, times: 1.4 },
   { re: /^MAT_SKYLIGHT_GLASS/, color: '#ffe9c4', intensity: 0.35 },       // the atrium vault, lit from inside
   { re: /^MAT_GLAZED_GLASS/, color: '#cdeedd', intensity: 0.22 },         // the glazed top floor of the podium
@@ -194,7 +178,7 @@ const NIGHT_LIGHT: { re: RegExp; color?: string; intensity?: number; times?: num
 export function applyNight(mats: Iterable<THREE.Material>, night: boolean) {
   for (const mat of mats) {
     const m = mat as THREE.MeshStandardMaterial;
-    if (!m.isMeshStandardMaterial) continue;
+    if (!m.emissive) continue;
     const rule = NIGHT_LIGHT.find((r) => r.re.test(m.name));
     if (!rule) continue;
     const day = (m.userData.dayLight ??= { e: m.emissive.clone(), i: m.emissiveIntensity, o: m.opacity });

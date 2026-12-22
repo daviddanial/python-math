@@ -1,17 +1,19 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bounds, OrbitControls } from '@react-three/drei';
 import { api, ApiError, buildingApi } from '../lib/api';
 import { daysLabel, etb } from '../lib/format';
 import type { Floor, Tenant } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
-import { Building, LOOKS, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Look, type Pick } from '../three/Building';
-import { SiteLayer } from '../three/Building';
-import { NightBloom, SceneLights, SkyDome } from '../three/Night';
+import { Building, LOOKS, SiteLayer, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Hover, type Look, type Pick } from '../three/Building';
+import { Lights } from '../three/light';
+import { SkyDome } from '../three/Night';
+import { Picture } from '../three/Picture';
+import { ModelProgress, Stage } from '../three/Stage';
 import { RefitOnExit } from '../three/Walk';
-import { WalkPanel, floorLabel, floorRank, useWalk } from '../three/WalkPanel';
+import type { Side } from '../three/rooms';
+import { InPerson, WalkPanel, floorLabel, floorRank, useWalk } from '../three/WalkPanel';
 import { MapEditor, rectFrom, type DrawHow, type MapData, type Marks, type Tool, type UnitRow } from './MapEditor';
-import { BarFallback, Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
+import { Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
 import { BillPayment, CollectRent } from './Payments';
 
 interface Summary {
@@ -26,7 +28,7 @@ interface Summary {
 }
 
 const FACADE_KEY = 'destabet.hideFacade';
-/** Short floor label for the strip: G, 1 … 10, B1. */
+const NO_UNITS: Record<string, { status: DisplayStatus }> = {};
 
 export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange }: {
   focusFloor?: string | null; // Dashboard floor list: show the building up to this floor (null = all)
@@ -101,7 +103,10 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const night = look === 'night';
   const dayLook = useRef<Look>(look === 'night' ? 'soft' : look);   // Night ↔ the day look chosen before
   useEffect(() => { if (look !== 'night') dayLook.current = look; }, [look]);
-  const startWalk = () => { setEditing(false); setTool('choose'); setDraft(null); setSpin(false); walk.start(); };
+  const startWalk = () => { setEditing(false); setTool('choose'); setDraft(null); setSpin(false); walk.home(); };
+  const [sides, setSides] = useState<Side[]>([]);   // where the chosen unit can be seen from in person: its doors, inside
+  const inPerson = pick?.kind === 'unit' && !editing && sides.length > 0
+    ? <InPerson unit={pick.unitNumber} floorKey={pick.floorKey} sides={sides} label={walking ? `Unit ${pick.unitNumber}` : `See unit ${pick.unitNumber} in person`} onGo={(u, s) => { setSpin(false); walk.visit(u, s); }} /> : null;
   const stopWalk = walk.stop, lift = walk.lift;
   const calm = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorRank(b.floorKey) - floorRank(a.floorKey));
@@ -168,7 +173,20 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     buildingApi<Summary>(`/units/${pick.unitNumber}/summary`).then(setSummary).catch((e) => setErr(e.message));
   }, [pick]);
 
-  const status: Record<string, DisplayStatus> = Object.fromEntries(Object.entries(statusMap.data?.units ?? {}).map(([k, v]) => [k, v.status]));
+  const statuses = statusMap.data?.units ?? NO_UNITS;   // kept as one object: the 3D repaints its units only when it changes
+  const status = useMemo<Record<string, DisplayStatus>>(() => Object.fromEntries(Object.entries(statuses).map(([k, v]) => [k, v.status])), [statuses]);
+  const names = useMemo(() => Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name])), [floors.data]);
+  // the small card beside the mouse: written straight into the page, so moving the mouse never redraws the dashboard
+  const tip = useRef<HTMLDivElement>(null);
+  const onHover = useCallback((h: Hover | null) => {
+    const el = tip.current;
+    if (!el) return;
+    el.hidden = !h;
+    if (!h) return;
+    el.style.transform = `translate(${h.x + 14}px, ${h.y + 14}px)`;
+    el.style.setProperty('--c', STATUS_COLORS[h.status]);
+    el.textContent = `${showLabels ? `${h.unitNumber} · ` : ''}${names[h.floorKey] ?? h.floorKey} · ${h.status === 'unknown' ? 'no status yet' : h.status.replace(/_/g, ' ')}`;
+  }, [names, showLabels]);
   async function openDialog(kind: 'rent' | 'bill') {
     if (!summary?.tenant) return;
     setDialog({ kind, tenant: await api<Tenant>(`/tenants/${summary.tenant.id}`).then((t) => ({ ...t, numberOfUnits: t.leases.length })) });
@@ -201,31 +219,35 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
       </div>
       <ErrorBox error={model.error ?? statusMap.error ?? err} />
       <div className="viewer-body">
-        <div className={`canvas-wrap${walking ? ' walking' : ''}`} ref={wrapRef} style={{ background: LOOKS.find((l) => l.id === look)?.bg }}>
+        <div className={`canvas-wrap${walking ? ' walking' : ''}`} ref={wrapRef} style={{ background: LOOKS.find((l) => l.id === look)?.back }}>
           {model.data && (
-            <ModelBoundary><Canvas camera={{ position: [30, 25, 30], fov: 45 }} dpr={[1, 2]} gl={{ antialias: true }}>
-              <SceneLights night={night} />
-              {(walking || night) && <SkyDome night={night} />}
-              {night && <NightBloom />}
-              <Suspense fallback={<BarFallback />}>
-                <Bounds fit clip observe={!walking} margin={1.2}>
-                  <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
-                    look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
-                    labels={showLabels} floorNames={Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name]))}
-                    onFloorPoint={drawing && drawHow !== 'pencil' ? addPoint : undefined}
-                    onFloorPointerDown={drawing && drawHow === 'pencil' ? pencilDown : undefined}
-                    onFloorPointerMove={drawing && drawHow === 'pencil' ? pencilMove : undefined}
-                    onFloorPointerUp={drawing && drawHow === 'pencil' ? pencilUp : undefined}
-                    marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.setFloor}
-                    onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
-                  <RefitOnExit walking={walking} />
-                </Bounds>
-              </Suspense>
-              {siteUrl && showSite && (
-                <Suspense fallback={null}><SiteLayer url={siteUrl} bg={LOOKS.find((l) => l.id === look)?.bg} /></Suspense>
-              )}
-              {!walking && <OrbitControls makeDefault autoRotate={spin} autoRotateSpeed={1.6} onStart={() => setSpin(false)} />}
-            </Canvas></ModelBoundary>
+            <ModelBoundary>
+              <Stage>
+                <Lights mode={night ? 'night' : look === 'blueprint' ? 'flat' : 'day'} />
+                {(walking || night) && <SkyDome night={night} />}
+                <Suspense fallback={null}>
+                  <Bounds fit clip observe={!walking} margin={1.05}>
+                    <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
+                      look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
+                      labels={showLabels} floorNames={names}
+                      onFloorPoint={drawing && drawHow !== 'pencil' ? addPoint : undefined}
+                      onFloorPointerDown={drawing && drawHow === 'pencil' ? pencilDown : undefined}
+                      onFloorPointerMove={drawing && drawHow === 'pencil' ? pencilMove : undefined}
+                      onFloorPointerUp={drawing && drawHow === 'pencil' ? pencilUp : undefined}
+                      marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.onAt} onSides={setSides} onHover={onHover}
+                      onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
+                    <RefitOnExit walking={walking} />
+                  </Bounds>
+                </Suspense>
+                {siteUrl && showSite && (
+                  <Suspense fallback={null}><SiteLayer url={siteUrl} bg={LOOKS.find((l) => l.id === look)!.bg} /></Suspense>
+                )}
+                {!walking && <OrbitControls makeDefault autoRotate={spin} autoRotateSpeed={1.6} onStart={() => setSpin(false)} />}
+                <Picture night={night} walking={walking} />
+              </Stage>
+              <ModelProgress url={model.data.url} />
+              <div className="unit-tip" ref={tip} hidden aria-hidden="true" />
+            </ModelBoundary>
           )}
           {/* quiet floor strip: every floor one click away, with the facade on (the building is cut at that floor) or off */}
           {stripFloors.length > 0 && !drawing && (
@@ -245,9 +267,10 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
               </>}
             </nav>
           )}
-          {walking && <WalkPanel floorName={stripFloors.find((f) => f.floorKey === walkFloor)?.name} night={night}
-            onNight={() => setLook(night ? dayLook.current : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef} />}
-          {cutaway !== null && !drawing && !walking && (
+          {walking && <WalkPanel floorName={stripFloors.find((f) => f.floorKey === walkFloor)?.name} unit={walk.unit} night={night}
+            onNight={() => setLook(night ? dayLook.current : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef}>{inPerson}</WalkPanel>}
+          {inPerson && !walking && <div className="spot-bar">{inPerson}</div>}
+          {cutaway !== null && !drawing && !walking && !inPerson && (
             <div className="floor-hint">{stripFloors.find((f) => f.floorKey === cutaway)?.name ?? cutaway}{hideShell ? '' : ' · cut through the facade'} · click a unit</div>
           )}
         </div>
