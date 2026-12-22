@@ -11,7 +11,11 @@ import { buildingModel, isShown, resolvePick, type BuildingModel, type Pick } fr
 import type { Fit, Side } from './rooms';
 import { exampleKind, type ShopKind } from './shopKinds';
 import { NIGHT, NIGHT_BG, applyNight, patchLitWindows, reflections, patchPanes } from './Night';
+import { enhanceFacadeMaterials } from './textures';
 import { WalkController, type WalkFloor, type WalkRequest, type WalkRooms } from './Walk';
+
+export type CameraPreset = 'hero' | 'entrance' | 'tower' | 'top';
+export interface CameraPresetReq { id: CameraPreset; seq: number }
 
 export type { Pick } from './model';
 export interface MapLink { modelUnit: string; unitId: string | null; unitNumber: string | null; hidden: boolean }
@@ -127,8 +131,10 @@ function useReady(object: THREE.Object3D, onReady?: () => void) {
 
 export function Building({ url, status, selected, cutawayAbove, hideShell, onPick, onInfo, palette = STATUS_COLORS,
   links = NO_LINKS, shapes = NO_SHAPES, draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null,
-  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover, kinds = NO_KINDS }: {
+  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover, kinds = NO_KINDS, nightFactor, cameraPreset = null }: {
   look?: Look;
+  nightFactor?: number;          // optional continuous dusk/night factor (0 = day .. 1 = night) driven by time-of-day slider
+  cameraPreset?: CameraPresetReq | null; // one-click smooth camera preset (Hero, Entrance, Tower, Top)
   walk?: WalkRequest | null;     // eye-level walk through the building (three/Walk.tsx); null = the usual view
   onWalk?: (floorKey: string, unit: string | null, open: string | null) => void; // the floor the walk is on, the unit one is in, and the one that is open (in front of one, or the same)
   kinds?: Record<string, ShopKind>; // the business in a unit, seen when one stands in front of it; not in here = an example (three/shopKinds.ts)
@@ -154,7 +160,9 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   onPick: (p: Pick | null) => void;
   onInfo?: (info: { geometrySource: string; modelUnits: string[]; hasFacade: boolean }) => void; // "rough" = no-AutoCAD approximate layout (cad/rough_to_layout.py)
 }) {
-  const walking = !!walk, night = look === 'night';
+  const walking = !!walk;
+  const nf = nightFactor ?? (look === 'night' ? 1 : 0);
+  const night = look === 'night' || nf >= 0.55;
   const gl = useThree((s) => s.gl), stage = useThree((s) => s.scene), invalidate = useThree((s) => s.invalidate);
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null;
@@ -166,27 +174,37 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
 
   useEffect(() => { onInfo?.({ geometrySource: model.geometrySource, modelUnits: [...model.pieces.keys()], hasFacade: model.hasFacade }); }, [model]);
 
-  useLayoutEffect(() => {   // once per view: what the materials can do beyond three.js
-    for (const m of model.materials()) {
+  useLayoutEffect(() => {   // once per view: what the materials can do beyond three.js + Nano Banana world-space PBR textures
+    const mats = model.materials();
+    for (const m of mats) {
       receiveAir(m); if (/^MAT_SHOP_INTERIOR/.test(m.name)) notInRoom(m);
       if (m.transparent) m.forceSinglePass = true;   // panes are thin: one draw, not back and front apart
       if (m.map) m.map.anisotropy = gl.capabilities.getMaxAnisotropy();   // facade photos stay sharp at a flat angle
     }
+    enhanceFacadeMaterials(mats, gl, () => invalidate());
     // night: offices lit here and there behind the tower glass and in the punched windows (three/Night.tsx)
     for (const { object } of model.facade) { const m = object.material as THREE.MeshStandardMaterial; if (/^MAT_(CW_INTERIOR|WINDOW_GLASS)/.test(m.name)) patchLitWindows(m, 'tower'); if (/^MAT_(CW|TIP|CROWN|GLAZED|WINDOW)_(GLASS|SPANDREL)/.test(m.name)) patchPanes(m); }
     return () => model.release();
   }, [model, gl]);
 
   useLayoutEffect(() => {   // night: lamps, lit shops and sign boards (still blank), night reflections; day puts everything back
-    NIGHT.value = night ? 1 : 0;
+    let active = true;
+    NIGHT.value = nf;
     applyNight([...model.facade, ...model.interior].map((l) => l.object.material as THREE.Material), night);
-    const env = reflections(gl, night);
-    for (const { object } of model.facade) {   // polished stone too: black granite reflects the sky, or it reads as a hole
-      const m = object.material as THREE.MeshStandardMaterial;
-      if (m.isMeshStandardMaterial && (m.metalness > 0.05 || m.transparent || m.roughness < 0.35)) m.envMap = env;
-    }
-    invalidate();
-  }, [model, night, gl, invalidate]);
+    const applyEnv = (env: THREE.Texture) => {
+      for (const { object } of model.facade) {   // polished stone too: black granite reflects the sky, or it reads as a hole
+        const m = object.material as THREE.MeshStandardMaterial;
+        if (m.isMeshStandardMaterial && (m.metalness > 0.05 || m.transparent || m.roughness < 0.35)) {
+          m.envMap = env;
+          m.needsUpdate = true;
+        }
+      }
+      invalidate();
+    };
+    const env = reflections(gl, night, (upgraded) => { if (active) applyEnv(upgraded); });
+    applyEnv(env);
+    return () => { active = false; };
+  }, [model, night, nf, gl, invalidate]);
 
   useLayoutEffect(() => { model.visit(walking, night); invalidate(); return () => model.visit(false, false); }, [model, walking, night, invalidate]);   // eye level: shop fronts (three/indoors.ts)
 
@@ -377,6 +395,29 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     fly.current = { p0: camera.position.clone(), p1, c0: controls.target.clone(), c1: c, start: performance.now() };
     invalidate();
   }, [cutawayAbove]);
+  useEffect(() => {
+    if (!cameraPreset || !controls || walking || planFloor) return;
+    const b = model.box;
+    if (b.isEmpty()) return;
+    const c = b.getCenter(new THREE.Vector3()), size = b.getSize(new THREE.Vector3()), r = b.getBoundingSphere(new THREE.Sphere()).radius;
+    const distFit = (r * 1.05) / Math.sin(across() / 2);
+    let target = c.clone();
+    let pos = camera.position.clone();
+    if (cameraPreset.id === 'hero') {
+      const elev = THREE.MathUtils.degToRad(24), az = THREE.MathUtils.degToRad(38);
+      pos.set(c.x + Math.sin(az) * Math.cos(elev) * distFit, c.y + Math.sin(elev) * distFit, c.z + Math.cos(az) * Math.cos(elev) * distFit);
+    } else if (cameraPreset.id === 'entrance') {
+      target.set(b.min.x + size.x * 0.25, b.min.y + 4.5, b.max.z - size.z * 0.15);
+      pos.set(target.x + 8, b.min.y + 7.5, b.max.z + 28);
+    } else if (cameraPreset.id === 'tower') {
+      target.set(b.min.x + size.x * 0.16, b.min.y + size.y * 0.62, c.z);
+      pos.set(target.x - size.x * 0.24, b.min.y + size.y * 0.42, b.max.z + size.z * 1.45);
+    } else if (cameraPreset.id === 'top') {
+      pos.set(c.x, b.max.y + Math.max(size.x, size.z) * 1.32, c.z + 0.05);
+    }
+    fly.current = { p0: camera.position.clone(), p1: pos, c0: controls.target.clone(), c1: target, start: performance.now() };
+    invalidate();
+  }, [cameraPreset?.seq]);
   useFrame(() => {
     const f = fly.current;
     if (!f || !controls) return;
