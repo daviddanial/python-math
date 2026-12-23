@@ -3,8 +3,9 @@
 # Tips for estimating from a photo: a storey is usually 3.2-4.0 m; a door ~2.1 m high; a car ~4.5 m long;
 # a shop front is often 4-8 m wide. Pacing the street side (1 step ~ 0.75 m) is better than guessing.
 building: medhanialem
-# building settings copied from projects/medhanialem/rough_spec.yaml
-draft_revision: 4
+# building settings copied from projects/medhanialem/rough_spec.draft.yaml
+draft_revision: 6
+place: {lat: 8.9972, lon: 38.7862, utc_offset: 3, front_bearing_deg: 105.8}
 footprint:
   outline:
   - [0.0, 15.6]
@@ -51,7 +52,51 @@ back:
 entrance:
   centre_x_m: 19.5
   width_m: 6.0
-  floors: [ground]
+  floors: [ground, '1']
+  hall_to_y_m: 14.6
+stairs:
+- id: main
+  from: b1
+  to: '4'
+  x_m: [17.5, 21.4]
+  y_m: [16.2, 19.1]
+  turns: true
+  first: left
+- id: G01
+  unit: G01
+  from: ground
+  to: '1'
+  x_m: [8.3, 9.7]
+  y_m: [13.0, 18.9]
+  first: back
+- id: G03
+  unit: G03
+  from: ground
+  to: '1'
+  x_m: [10.2, 11.5]
+  y_m: [14.0, 19.9]
+  first: back
+- id: G05
+  unit: G05
+  from: ground
+  to: '1'
+  x_m: [33.7, 35.1]
+  y_m: [13.0, 18.9]
+  first: back
+- id: G07
+  unit: G07
+  from: ground
+  to: '1'
+  x_m: [35.7, 37.5]
+  y_m: [13.0, 18.9]
+  first: back
+- id: G12
+  unit: G12
+  from: ground
+  to: '1'
+  x_m: [67.9, 69.3]
+  y_m: [16.0, 21.9]
+  first: back
 floor_to_floor_m: 3.8
 slab_thickness_m: 0.3
 unit_height_m: 3.2
@@ -59,75 +104,70 @@ corridor: {layout: central, width_m: 12, atrium_m: 6, atrium_ends_m: 4, atrium_r
 facade_photos: []
 
 floors:
+  - key: "b1"
+    name: "Underground"
+    front_setback_m: 2.5
+    back_setback_m: 2.5
+    tip_setback_m: 0.3
+    atrium: false
+    split_like: "2"
+    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
+      - {number: "U01", area_m2: 24.0}
+      - {number: "U02", area_m2: 29.0}
+      - {number: "U03", area_m2: 33.0}
+      - {number: "U04", area_m2: 36.0}
+      - {number: "U05", area_m2: 38.0}
+      - {number: "U06", area_m2: 39.0}
+      - {number: "U07", area_m2: 39.0}
+      - {number: "U08", area_m2: 39.0}
+      - {number: "U09", area_m2: 38.0}
+      - {number: "U10", area_m2: 36.0}
+      - {number: "U11", area_m2: 33.0}
+      - {number: "U12", area_m2: 28.0}
+      - {number: "U13", area_m2: 23.0}
+      - {number: "U14", area_m2: 33.0}
+      - {number: "U15", area_m2: 29.0}
+      - {number: "U16", area_m2: 26.0}
+      - {number: "U17", area_m2: 24.0}
+      - {number: "U18", area_m2: 25.0}
+      - {number: "U19", area_m2: 28.0}
+      - {number: "U20", area_m2: 30.0}
+      - {number: "U21", area_m2: 31.0}
+      - {number: "U22", area_m2: 32.0}
+      - {number: "U23", area_m2: 33.0}
+      - {number: "U24", area_m2: 40.0}
+      - {number: "U25", area_m2: 39.0}
+      - {number: "U26", area_m2: 33.0}
   - key: "ground"
     name: "Ground Floor"
     front_setback_m: 2.5
     back_setback_m: 2.5
     tip_setback_m: 0.3
+    corridor: {"layout": "none"}
     units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
-      - {number: "G01", area_m2: 58.0}
-      - {number: "G02", area_m2: 58.0}
-      - {number: "G03", area_m2: 58.0}
-      - {number: "G04", area_m2: 58.0}
-      - {number: "G05", area_m2: 58.0}
-      - {number: "G06", area_m2: 58.0}
-      - {number: "G07", area_m2: 58.0}
-      - {number: "G08", area_m2: 58.0}
-      - {number: "G09", area_m2: 58.0}
-      - {number: "G10", area_m2: 58.0}
-      - {number: "G11", area_m2: 58.0}
-      - {number: "G12", area_m2: 58.0}
-      - {number: "G13", area_m2: 58.0}
-      - {number: "G14", area_m2: 58.0}
-      - {number: "G15", area_m2: 58.0}
-      - {number: "G16", area_m2: 58.0}
-      - {number: "G17", area_m2: 58.0}
-      - {number: "G18", area_m2: 58.0}
-      - {number: "G19", area_m2: 58.0}
-      - {number: "G20", area_m2: 58.0}
-      - {number: "G21", area_m2: 58.0}
-      - {number: "G22", area_m2: 58.0}
-      - {number: "G23", area_m2: 58.0}
-      - {number: "G24", area_m2: 58.0}
-      - {number: "G25", area_m2: 58.0}
-      - {number: "G26", area_m2: 58.0}
+      - {number: "G01", x_m: [null, 9.95], use: "bank"}
+      - {number: "G03", x_m: [9.95, 16.5], use: "clothing"}
+      - {number: "G05", x_m: [22.5, 35.4], use: "bank"}
+      - {number: "G07", x_m: [35.4, 67.6], use: "fastfood"}
+      - {number: "G12", x_m: [67.6, null], use: "clothing"}
   - key: "1"
     name: "Floor 1"
     front_setback_m: 2.5
     back_setback_m: 2.5
     tip_setback_m: 0.3
+    corridor: {"layout": "none"}
     units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
-      - {number: "101", area_m2: 58.0}
-      - {number: "102", area_m2: 58.0}
-      - {number: "103", area_m2: 58.0}
-      - {number: "104", area_m2: 58.0}
-      - {number: "105", area_m2: 58.0}
-      - {number: "106", area_m2: 58.0}
-      - {number: "107", area_m2: 58.0}
-      - {number: "108", area_m2: 58.0}
-      - {number: "109", area_m2: 58.0}
-      - {number: "110", area_m2: 58.0}
-      - {number: "111", area_m2: 58.0}
-      - {number: "112", area_m2: 58.0}
-      - {number: "113", area_m2: 58.0}
-      - {number: "114", area_m2: 58.0}
-      - {number: "115", area_m2: 58.0}
-      - {number: "116", area_m2: 58.0}
-      - {number: "117", area_m2: 58.0}
-      - {number: "118", area_m2: 58.0}
-      - {number: "119", area_m2: 58.0}
-      - {number: "120", area_m2: 58.0}
-      - {number: "121", area_m2: 58.0}
-      - {number: "122", area_m2: 58.0}
-      - {number: "123", area_m2: 58.0}
-      - {number: "124", area_m2: 58.0}
-      - {number: "125", area_m2: 58.0}
-      - {number: "126", area_m2: 58.0}
+      - {number: "101", part_of: "G01", x_m: [null, 9.95], use: "bank"}
+      - {number: "103", part_of: "G03", x_m: [9.95, 16.5], use: "clothing"}
+      - {number: "105", part_of: "G05", x_m: [22.5, 35.4], use: "bank"}
+      - {number: "107", part_of: "G07", x_m: [35.4, 67.6], use: "fastfood"}
+      - {number: "112", part_of: "G12", x_m: [67.6, null], use: "clothing"}
   - key: "2"
     name: "Floor 2"
     front_setback_m: 2.5
     back_setback_m: 2.5
     tip_setback_m: 0.3
+    atrium: false
     units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back
       - {number: "201", area_m2: 58.0}
       - {number: "202", area_m2: 58.0}
