@@ -11,9 +11,6 @@ export const unitNumber = z.string().regex(/^[0-9A-Z]{1,8}$/, 'Unit number: 1–
 /** What a unit is shown as in the 3D person view (db/migrations/008 and 009, web/src/three/shopKinds.ts). */
 export const SHOP_TYPES = ['barber', 'hair', 'beauty', 'nails', 'menswear', 'womenswear', 'clothing', 'lounge', 'bank', 'fastfood', 'office', 'store', 'empty'] as const;
 
-/** What a unit is shown as in the 3D person view (db/migrations/008_shop_type.sql, web/src/three/shopKinds.ts). */
-const SHOP_TYPES = ['barber', 'hair', 'beauty', 'nails', 'menswear', 'womenswear', 'lounge', 'bank', 'fastfood', 'office', 'empty'] as const;
-
 export async function vatRate(db: Db, companyId: string): Promise<number> {
   const { rows } = await db.query(
     `SELECT rate FROM vat_rate WHERE company_id = $1 AND effective_from <= CURRENT_DATE ORDER BY effective_from DESC LIMIT 1`, [companyId]);
