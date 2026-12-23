@@ -64,7 +64,9 @@ for (const [z0, z1, p] of D.seg) shell.add(prism(p, z0, z1 - z0, glassMat));
 for (const [z, p] of D.roof) shell.add(prism(p, z, 0.3, roofMat));
 shell.visible = false; scene.add(shell);
 const R = D.radius;
-const ground = new THREE.Mesh(new THREE.CircleGeometry(R * 1.6, 64), new THREE.MeshStandardMaterial({ color: 0x9aa58f, roughness: 1 }));
+const lawn = new THREE.Shape().absarc(0, 0, R * 1.6, 0, Math.PI * 2);
+for (const p of D.dug) lawn.holes.push(new THREE.Path(p.map(([x, y]) => new THREE.Vector2(x - CX, y - CY))));   // over the underground floor
+const ground = new THREE.Mesh(new THREE.ShapeGeometry(lawn, 48), new THREE.MeshStandardMaterial({ color: 0x9aa58f, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05; scene.add(ground);
 camera.position.set(-R * 1.05, R * 0.85 + D.top * 0.45, R * 1.75); controls.target.set(0, D.top * 0.35, 0);
 
@@ -83,9 +85,10 @@ const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let picked = nul
 canvas.addEventListener('click', (e) => {
   mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mouse, camera);
   const hit = ray.intersectObjects(units.filter((u) => u.parent.visible), false)[0];
-  if (picked) picked.material.emissive.setHex(0); picked = hit ? hit.object : null;
-  if (picked) picked.material.emissive.setHex(0x555555);
-  info.textContent = picked ? `Unit ${picked.userData.unit} · ${picked.userData.floor} · ≈${picked.userData.area} m²` : 'Click a unit';
+  picked = hit ? hit.object.userData.unit : null;
+  const all = units.filter((u) => u.userData.unit === picked);   // a shop on two floors has a piece on each
+  for (const u of units) u.material.emissive.setHex(u.userData.unit === picked ? 0x555555 : 0);
+  info.textContent = all.length ? `Unit ${picked} · ${[...new Set(all.map((u) => u.userData.floor))].join(' + ')} · ≈${all.reduce((n, u) => n + u.userData.area, 0)} m²` : 'Click a unit';
 });
 (function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); })();
 window.__ok = true;
@@ -119,7 +122,7 @@ def main():
         floors.append({"k": f["key"], "n": f["name"], "z": round(f["elevation_m"], 3), "b": b,
                        "s": [r(p) for p in f.get("slabs") or [f["footprint"]]],
                        "c": [r(p) for p in f.get("common") or []],
-                       "u": [[str(u["number"]), r(u.get("polygon_inset") or u["polygon"]), round(u.get("area_m2") or 0)]
+                       "u": [[str(u.get("part_of") or u["number"]), r(u.get("polygon_inset") or u["polygon"]), round(u.get("area_m2") or 0)]
                              for u in f["units"]]})
         legend.setdefault(b, []).append(f["name"])
     pts = [p for f in L["floors"] for poly in (f.get("slabs") or [f["footprint"]]) for p in poly]
@@ -133,13 +136,14 @@ def main():
         "seg": [[s["z0"], s["z1"], r(s["polygon"])] for s in segs],
         "roof": [[x["z"], r(x["polygon"])] for x in L.get("roofs") or []],
         "center": [round((min(xs) + max(xs)) / 2, 2), round((min(ys) + max(ys)) / 2, 2)],
+        "dug": [r(p) for f in L["floors"] if f["elevation_m"] < 0 for p in f.get("slabs") or [f["footprint"]]],
         "radius": round(max(max(xs) - min(xs), max(ys) - min(ys), top) * 0.75, 1), "top": round(top, 1),
         "colors": PALETTE,
         "legend": [[PALETTE[b], names[0] if len(names) == 1 else f"{names[0]} – {names[-1]}"] for b, names in sorted(legend.items())],
     }
     page = PAGE.replace("__THREE__", THREE).replace("__TITLE__", data["title"]).replace("__DATA__", json.dumps(data, separators=(",", ":")))
     open(a.out, "w", encoding="utf-8").write(page)
-    print(f"OK: {a.out} ({sum(len(f['u']) for f in floors)} units, {len(floors)} floors). Open it in a browser (needs internet for three.js).")
+    print(f"OK: {a.out} ({len({u[0] for f in floors for u in f['u']})} units, {len(floors)} floors). Open it in a browser (needs internet for three.js).")
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ podium:
   # (the building on the path's left, like the front). Must equal `back.path` in rough_spec (back_setback_m there).
   back_path: {src: MAP, v: [[63.9, 34.1], [46.3, 33.2], [31.6, 31.9], [17.3, 34.1]], note: "back wall points of the map outline, from the tip block to the notch behind the tower"}
   back_smooth: {v: true, src: OWNER, note: "the back mirrors the front: one smooth curve like the front"}
-  shop_floors: {v: ["ground", "1", "2", "3"], src: PHOTO}
+  shop_floors: {v: ["b1", "ground", "1", "2", "3"], src: PHOTO, note: "b1 = the underground shops, OWNER 2026-12-23"}
   shop_setback: {v: 2.5, src: PHOTO, note: "gallery depth: railing to shop glass, photo 3; must equal front_setback_m in rough_spec"}
   glazed_floors: {v: ["4"], src: PHOTO, note: "green glass band above the 3rd gallery, photos 1 and 2"}
   glazed_setback: {v: 1.5, src: PHOTO, note: "must equal floor 4 front_setback_m in rough_spec"}
@@ -56,6 +56,7 @@ podium:
     bay_max: {v: 1.6, src: PHOTO, note: "glass bays ~1.5 m on photo 3; curved fronts are flat bays"}
     door_width: {v: 1.8, src: ASSUMED, note: "double glass door; doors are behind signs/railings on all photos"}
     door_height: {v: 2.4, src: ASSUMED}
+    door_every: {v: 11, src: ASSUMED, note: "a shop front longer than this gets several doors (bank 1, fast food 3)"}
     transom: {v: 2.6, src: PHOTO, note: "horizontal frame line across the shop glass, photo 3"}
     glass_top: {v: 3.05, src: PHOTO, note: "glass runs almost to the gallery ceiling"}
     frame_width: {v: 0.06, src: PHOTO, note: "thin dark aluminium frames"}
@@ -69,7 +70,9 @@ tip:
   wall_setback: {v: 0.3, src: ASSUMED, note: "wall zone; = tip_setback_m of ground..3 in rough_spec"}
   balcony_floors: {v: ["4"], src: PHOTO, note: "top floor: balcony with a glass railing on steel posts"}
   balcony_setback: {v: 1.5, src: PHOTO, note: "= tip_setback_m of floor 4 in rough_spec"}
-  shop_floors: {v: ["ground"], src: PHOTO, note: "shop glass at street level"}
+  shop_floors: {v: ["ground", "1"], src: OWNER, note: "2026-12-23: men's and women's clothing at the tip, on both lower floors"}
+  shop_doors: {v: 2, src: ASSUMED, note: "double doors at street level, one in the middle of each of the first walls from the front"}
+  shop_sign_band: {v: 0.6, src: PHOTO, note: "dark band with a blank board over the shop glass"}
   sign_band_floors: {v: ["ground", "1"], src: PHOTO, note: "full-width sign bands over the ground and first-floor shops (boards left blank)"}
   mullion_spacing: {v: 1.5, src: PHOTO, note: "big windows in white frames"}
   mullion_width: {v: 0.12, src: PHOTO}
@@ -179,6 +182,28 @@ entrance:
     wall_panel: {v: right, src: PHOTO, note: "big panel high on the right-hand wall near the door: BLANK"}
     wall_panel_length: {v: 3.6, src: PHOTO}
     end_sign: {v: true, src: PHOTO, note: "a band hanging across the end of the alley where it opens into the hall: BLANK"}
+    hall_lamp_drop: {v: 1.9, src: PHOTO, note: "where the hall is two floors high (rough_spec entrance.hall_to_y_m): the lamps hang on long cables"}
+
+# [owner 2026-12-23] the UNDERGROUND floor: "partitioned just like floor 2, but the corridor and back units are stores;
+# the front units are accessible from the roundabout by going down stairs (every 10 meters there are stairs)".
+# The floor itself is `b1` in rough_spec. Here: the sunken walk between the building and the pavement, and the stairs
+# down to it (blender/underground_kit.py). The pavement in front is 5 to 10 m deep on the map, the walk takes 2.6 m.
+underground:
+  floor: {v: "b1", src: OWNER}
+  stair_every: {v: 10, src: OWNER, note: "metres along the street, counted from the main door both ways"}
+  first_from_entrance: {v: 1.0, src: ASSUMED, note: "from the edge of the main door's platform to the foot of the first stair; all go down towards the door"}
+  from_x_m: {v: 4.0, src: ASSUMED, note: "left end: beside the tower's white corner column, which stands on the ground"}
+  to_x_m: {v: 64.0, src: ASSUMED, note: "right end: past the last shop, before the tip block"}
+  walk_width: {v: 2.2, src: ASSUMED, note: "open to the sky, from the ground-floor gallery's edge to the wall under the pavement"}
+  stair_width: {v: 1.5, src: ASSUMED}
+  landing_length: {v: 2.0, src: ASSUMED, note: "the landing is also the bridge from the pavement to the ground-floor shops"}
+  tread: {v: 0.28, src: ASSUMED}
+  riser_max: {v: 0.175, src: ASSUMED, note: "22 steps for one floor of 3.8 m"}
+  coping_width: {v: 0.3, src: ASSUMED}
+  coping_top: {v: 0.4, src: PHOTO, note: "raised stone edge along the pavement with steel railings"}
+  pavement_z: {v: 0.25, src: MAP, note: "height of the pavement in the surroundings model"}
+  railing_height: {v: 1.05, src: ASSUMED}
+  racks: {from_x_m: {v: 26, src: ASSUMED}, to_x_m: {v: 64, src: ASSUMED}, centre_y_m: {v: 18.3, src: ASSUMED, note: "shelves down the middle of the store corridor"}}
 
 # [owner photos 2026-12-21, inside] what the dashboard shows when one floor is chosen (blender/interior_kit.py).
 # The void itself (where, how wide, round ends) is set in rough_spec `corridor:`.
@@ -194,6 +219,11 @@ interior:
   skylight:
     rise: {v: 2.2, src: PHOTO, note: "curved glass vault over the void"}
     arch_spacing: {v: 2.5, src: PHOTO}
+  # [owner 2026-12-23] stairs: where they are is in rough_spec `stairs:`; steps and railings here
+  stairs:
+    riser_max: {v: 0.175, src: ASSUMED, note: "22 steps for one floor of 3.8 m"}
+    railing_height: {v: 1.0, src: PHOTO, note: "steel handrail and glass (photo: chrome railing round the stair going down)"}
+  shop_columns: {v: 0.45, src: ASSUMED, note: "white columns inside the big shops and the underground, in line with the atrium columns above; 0 = none"}
   pendants: {v: 6, src: PHOTO, note: "pendant lamps hanging into the void"}
   pendant_height: {v: 2.7, src: ASSUMED, note: "lamp height above the top gallery floor"}
   floor_pattern: {v: marble_lines, src: PHOTO, note: "white marble with black diagonal lines (drawn texture, no photo)"}

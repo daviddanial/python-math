@@ -43,15 +43,20 @@ export const qs = (o: Record<string, string | number | undefined | null>) => {
   return s ? `?${s}` : '';
 };
 
-/** Code of the building this deployment manages (BUILDING_CODE on the server), from GET /me; cached per login. */
-let buildingCache: { token: string | null; code: Promise<string> } | null = null;
-export function currentBuilding(): Promise<string> {
+export interface Me { user: { username: string; role: string }; company: { name: string; today: string }; building: { code: string } | null; todayEth: string }
+/** Who is signed in, and where: asked once per login, for the menu and for every page that needs the building. */
+let me: { token: string | null; answer: Promise<Me> } | null = null;
+export function getMe(): Promise<Me> {
   const token = getToken();
-  if (!buildingCache || buildingCache.token !== token) {
-    buildingCache = { token, code: api<{ building: { code: string } | null }>('/me').then((m) => m.building?.code ?? 'destabet') };
+  if (!me || me.token !== token) {
+    const mine = { token, answer: api<Me>('/me') };
+    mine.answer.catch(() => { if (me === mine) me = null; });   // failed: the next one asks again
+    me = mine;
   }
-  return buildingCache.code;
+  return me.answer;
 }
+/** Code of the building this deployment manages (BUILDING_CODE on the server). */
+export const currentBuilding = (): Promise<string> => getMe().then((m) => m.building?.code ?? 'destabet');
 /** api() for a path under /buildings/<current building>. */
 export const buildingApi = <T,>(path: string, init: ApiInit = {}) =>
   currentBuilding().then((b) => api<T>(`/buildings/${b}${path}`, init));

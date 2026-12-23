@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { addPatch } from './gpu';
-import { CREAM, FRONT, frontOf, shared } from './indoors';
+import { CREAM, FRONT, STORE, frontOf, shared, storeDoor } from './indoors';
 import { receiveAir } from './light';
 
 /**
@@ -14,20 +14,27 @@ import { receiveAir } from './light';
  * What stands in it comes from three/shops.ts (a hair salon, a bank ...), a download of its own that starts with a walk:
  * this file only hands over the empty room (Space) and draws what comes back (Filled). A closed shop has no goods at all.
  *
- * Works from the geometry alone (no extra data), so units merged, hidden or drawn in the map editor work the same way.
+ * Works from the geometry alone, so units merged, hidden or drawn in the map editor work the same way. A shop on two
+ * floors (its pieces lie one over the other) is two rooms, with the shop's own stair from the model going up between them.
  */
 
 /** Where to stand: outside at the street or gallery door, outside at the corridor door, or inside. */
 export type Side = 'front' | 'corridor' | 'in';
-/** The middle of a door on the unit's wall; n points out of the unit; `half` = half its width. */
-export interface Door { side: 'front' | 'corridor'; x: number; y: number; z: number; nx: number; nz: number; half: number }
-/** Something solid to be a room: a unit's box in the model, or a room drawn in the map editor. */
-export interface Solid { key: string; floorKey: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4; door?: THREE.Vector3 }
+/** The middle of a door on the unit's wall; n points out of the unit; `half` = half its width. 'stair': where the shop's own stair begins or ends. */
+export interface Door { side: 'front' | 'corridor' | 'stair'; x: number; y: number; z: number; nx: number; nz: number; half: number }
+/** A stair from one floor to another: the way up along it, from a step before its foot to a step after its head. `unit`: a shop's own. */
+export interface Stair { id: string; from: string; to: string; unit: string | null; path: THREE.Vector3[] }
+/** Something solid to be a room: a unit's box in the model, or a room drawn in the map editor. `doors`: near these the building
+ *  has real ones; `keep`: what stands in it already (x from, z from, x to, z to); `stairs`: the unit's own; `fronts`: pieces a
+ *  drawn room stands in the place of, whose shop fronts are its own now. */
+export interface Solid { key: string; floorKey: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4; doors?: THREE.Vector3[]; keep?: number[][]; stairs?: Stair[]; fronts?: string[] }
 
 /** Floor, walls and lights of a room. `size`: of one tile, stripe or board (m), `tilt`: its angle to the walls (degrees). */
 export interface Style { wall: string; low?: string; floor: 'boards' | 'tiles' | 'stripes' | 'checks' | 'carpet'; a: string; b: string; size: number; tilt?: number; gloss: number; round?: boolean; slats?: boolean }
-/** An empty room, for the one who fills it. */
+/** An empty room, for the one who fills it. A shop on two floors is filled floor by floor: `level` 0 and 1 of `levels` 2. */
 export interface Space {
+  level: number; levels: number;
+  keep: number[][];                 // columns and the shop's stair: x from, z from, x to, z to
   lo: number; ceil: number;         // the floor's level, the ceiling's height over it
   tris: number[][]; box: THREE.Box3; turn: THREE.Vector2;   // the floor (x, z of three corners); the way its longest wall runs
   doors: Door[];                    // the floor behind them stays free
@@ -41,12 +48,16 @@ export interface Filled {
   solid(x: number, z: number): boolean;   // something stands here: a walk goes round it
 }
 export interface Fit { style: Style; fill(space: Space): Filled }
+/** Is something in the way here? y: the height of the floor one is on. */
+export type SolidAt = (x: number, z: number, y: number) => boolean;
 export interface RoomLook { status: THREE.Color; seed: string; fit: Fit | null; street?: THREE.Mesh[] }   // no fit: an empty room; street: the building's own shop window before it, shown as clean glass
 
 /** A wall seen from outside: `u` runs from (ax, az) along (-nz, nx), n points out. */
 export interface Edge { ax: number; az: number; len: number; nx: number; nz: number }
 interface Outline { edges: Edge[]; tris: number[][]; lo: number; hi: number; box: THREE.Box3 }
 interface Rect { u0: number; u1: number; v0: number; v1: number }
+/** Openings side by side as stretches of the wall: panes with a bar or a narrow pier between them count as one. */
+const runs = (holes: Rect[]) => [...holes].sort((a, b) => a.u0 - b.u0).reduce<[number, number][]>((out, { u0, u1 }) => { const last = out[out.length - 1]; if (last && u0 - last[1] < 0.45) last[1] = Math.max(last[1], u1); else out.push([u0, u1]); return out; }, []);
 
 const HEAD = 3.0;       // the ceiling (m over the floor), lower in a lower unit
 const OUT = 2.5;        // how far from a unit's wall the building's glass may stand (the tower's glass is a little off its units)
@@ -103,6 +114,24 @@ const inTri = (t: number[], x: number, z: number) => {
   const s = (a: number, b: number) => (t[b] - t[a]) * (z - t[a + 1]) - (t[b + 1] - t[a + 1]) * (x - t[a]), p = s(0, 2), q = s(2, 4), r = s(4, 0);
   return (p >= 0 && q >= 0 && r >= 0) || (p <= 0 && q <= 0 && r <= 0);
 };
+
+/** What is left of a flat triangle (x, z of three corners) without some upright shafts (x from, z from, x to, z to). */
+function cutOut(t: number[], wells: number[][]): number[][] {
+  const clip = (p: number[][], k: 0 | 1, at: number, keep: 1 | -1) => {
+    const out: number[][] = [];
+    p.forEach((a, i) => {
+      const b = p[(i + 1) % p.length], ia = (a[k] - at) * keep >= 0, ib = (b[k] - at) * keep >= 0;
+      if (ia) out.push(a);
+      if (ia !== ib) { const s = (at - a[k]) / (b[k] - a[k]); out.push([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]); }
+    });
+    return out;
+  };
+  return wells.reduce<number[][]>((list, [x0, z0, x1, z1]) => list.flatMap((q) => {
+    const p = [[q[0], q[1]], [q[2], q[3]], [q[4], q[5]]], mid = clip(clip(p, 0, x0, 1), 0, x1, -1);
+    if (mid.length < 3 || clip(clip(mid, 1, z0, 1), 1, z1, -1).length < 3) return [q];
+    return [clip(p, 0, x0, -1), clip(p, 0, x1, 1), clip(mid, 1, z0, -1), clip(mid, 1, z1, 1)].flatMap((r) => r.slice(2).map((c, i) => [...r[0], ...r[i + 1], ...c]));
+  }), [t]);
+}
 
 /** Flat pieces of floor, found by a point: the corridors. */
 export class FloorPlan {
@@ -179,17 +208,19 @@ function pierce(len: number, high: number, holes: Rect[], on: [boolean, boolean]
   return { wall, rim };
 }
 
+const below = (floorKey: string) => /^b\d+$/i.test(floorKey);   // under the street: stores
 const FLOORS = ['boards', 'tiles', 'stripes', 'checks', 'carpet'];
 /** The open room, read by all its surfaces: where its ceiling lights hang, what its floor is, and the mirrors on its wall. */
 const LAID = {
-  uRoomAt: { value: new THREE.Vector2() }, uRoomTurn: { value: new THREE.Vector2(1, 0) }, uRoomGrid: { value: new THREE.Vector2(3, 3) }, uRoomHead: { value: HEAD }, uRoomLo: { value: 0 }, uRoomRound: { value: 0 }, uRoomSlats: { value: 0 },
+  uRoomAt: { value: new THREE.Vector2() }, uRoomTurn: { value: new THREE.Vector2(1, 0) }, uRoomGrid: { value: new THREE.Vector2(3, 3) }, uRoomHead: { value: HEAD }, uRoomLo: { value: 0 }, uRoomUp: { value: 1e5 }, uRoomRound: { value: 0 }, uRoomSlats: { value: 0 },
   uFloorKind: { value: 0 }, uFloorA: { value: new THREE.Color() }, uFloorB: { value: new THREE.Color() }, uFloorSize: { value: 1 }, uFloorTilt: { value: new THREE.Vector2(1, 0) }, uFloorGloss: { value: 0 },
-  uFlip: { value: new THREE.Matrix4() }, uGlassAt: { value: new THREE.Vector4() }, uGlass: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, uGlasses: { value: 0 }, uGlassSoft: { value: 0 },
+  uFlip: { value: new THREE.Matrix4() }, uGlassLo: { value: 0 }, uGlassAt: { value: new THREE.Vector4() }, uGlass: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, uGlasses: { value: 0 }, uGlassSoft: { value: 0 },
 };
 /** The room's light for its surfaces. In the mirrors (MIRRORED) everything is worked out as if one stood behind the glass. */
 const ROOM_LIGHT = `
   #define ROOM_BRIGHT mix(1.3, 2.0, uVisitNight)   /* a shop is lit better than the corridor, by night most of all */
-  uniform vec2 uRoomAt, uRoomTurn, uRoomGrid; uniform float uRoomHead, uRoomLo, uRoomRound; uniform vec3 uFloorA;
+  uniform vec2 uRoomAt, uRoomTurn, uRoomGrid; uniform float uRoomHead, uRoomLo, uRoomUp, uRoomRound; uniform vec3 uFloorA;
+  float roomLo(float y) { return uRoomLo + uRoomUp * floor(max(y + 0.2 - uRoomLo, 0.0) / uRoomUp); }   /* the floor of the storey this is on */
   #ifdef MIRRORED
     vec3 roomEye() { return (uFlip * vec4(cameraPosition, 1.0)).xyz; }
     vec3 roomWay(vec3 v) { return mat3(uFlip) * v; }
@@ -210,7 +241,7 @@ const ROOM_LIGHT = `
   }
   /* what a shiny thing at p shows in the direction r: the lit ceiling, the walls, the floor */
   vec3 roomSeen(vec3 p, vec3 r, float soft) {
-    float away = max(uRoomLo + uRoomHead - p.y, 0.0) / max(r.y, 0.05), side = 0.5 + 0.5 * sin(atan(r.z, r.x) * 3.0 + 1.0);
+    float away = max(roomLo(p.y) + uRoomHead - p.y, 0.0) / max(r.y, 0.05), side = 0.5 + 0.5 * sin(atan(r.z, r.x) * 3.0 + 1.0);
     vec3 over = vec3(0.40 + 2.4 * roomLights(roomPlace(p.xz + r.xz * away), 0.02 + away * soft)), wall = vec3(mix(0.20, 0.66, side * side));
     return visitLamp() * mix(mix(uFloorA * 0.3, wall, smoothstep(-0.4, 0.0, r.y)), over, smoothstep(0.02, 0.3, r.y));
   }
@@ -226,13 +257,13 @@ function mirrored(m: THREE.Material) {
       .replace(/(vVisitN = [^;]*;)/, '$1\nvVisitP = (uFlip * vec4(vVisitP, 1.0)).xyz; vVisitN = mat3(uFlip) * vVisitN;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       #define MIRRORED
-      uniform mat4 uFlip; uniform vec4 uGlassAt, uGlass[8]; uniform float uGlassSoft; uniform int uGlasses;`)
+      uniform mat4 uFlip; uniform vec4 uGlassAt, uGlass[8]; uniform float uGlassSoft, uGlassLo; uniform int uGlasses;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       vec3 there = (uFlip * vec4(vVisitP, 1.0)).xyz;
       float eyeOff = dot(cameraPosition.xz - uGlassAt.xy, uGlassAt.zw), off = dot(there.xz - uGlassAt.xy, uGlassAt.zw);
       if (eyeOff < 0.01 || off > 0.0) discard;
       vec3 on = mix(cameraPosition, there, eyeOff / (eyeOff - off));   // where the look meets the glass
-      vec2 at = vec2(dot(on.xz - uGlassAt.xy, vec2(uGlassAt.w, -uGlassAt.z)), on.y - uRoomLo);
+      vec2 at = vec2(dot(on.xz - uGlassAt.xy, vec2(uGlassAt.w, -uGlassAt.z)), on.y - uGlassLo);
       float out_ = 1.0;
       for (int i = 0; i < 8; i++) if (i < uGlasses) { float k = min(uGlassSoft, min(uGlass[i].z, uGlass[i].w)); vec2 d = max(abs(at - uGlass[i].xy) - uGlass[i].zw + k, 0.0); out_ = min(out_, length(d) - k); }
       if (out_ > 0.0) discard;`);
@@ -280,7 +311,7 @@ function surface() {
         totalEmissiveRadiance += roomSeen(vVisitP, reflect(look, wn), mix(0.30, 0.04, vSheen.x)) * mirror * mix(vec3(1.0), vTone, metal) + vTone * vSheen.y * 2.0 + visitLamp() * 0.022 * (1.0 - metal);   // even cloth has a faint sheen
         diffuseColor.rgb *= (1.0 - mirror) * mix(1.0, 0.25, metal) * (1.0 - vSheen.y);`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-        reflectedLight.indirectDiffuse *= ROOM_BRIGHT * roomShape(wn) * mix(0.72, 1.0, smoothstep(0.0, 0.45, vVisitP.y - uRoomLo));`);
+        reflectedLight.indirectDiffuse *= ROOM_BRIGHT * roomShape(wn) * mix(0.72, 1.0, smoothstep(0.0, 0.45, vVisitP.y - roomLo(vVisitP.y)));`);
     shared(s);   // last: what is put in later comes before, and ROOM_LIGHT needs it
   });
   receiveAir(m);
@@ -345,7 +376,15 @@ function pane() {
   return m;
 }
 
-export interface Room { group: THREE.Group; box: THREE.Box3; solid: Filled['solid'] | null; dispose(): void }
+/** `more` puts the things in the next storey, if there is one that still waits for them. */
+export interface Room { group: THREE.Group; box: THREE.Box3; solid: SolidAt | null; more(): boolean; dispose(): void }
+/** One storey of an open unit. */
+interface Level { lo: number; ceil: number; tris: number[][]; box: THREE.Box3; walls: Edge[]; shows: Edge[]; doors: Door[]; steps: Door[]; keep: number[][] }
+/** The shaft a shop's stair goes up in: the part of its floor that is kept free for it. */
+function shaft(t: Stair, keep: number[][]) {
+  const n = t.path.length, x = (t.path[1].x + t.path[n - 2].x) / 2, z = (t.path[1].z + t.path[n - 2].z) / 2;
+  return keep.find((k) => x > k[0] && x < k[2] && z > k[1] && z < k[3]) ?? null;
+}
 
 export class Rooms {
   private outlines = new Map<string, Outline>();
@@ -361,6 +400,10 @@ export class Rooms {
   has(key: string) { return this.solids.has(key); }
   keys() { return [...this.solids.keys()]; }
   floorOf(key: string) { return this.solids.get(key)?.floorKey ?? null; }
+  /** Where the building has real doors for a piece. */
+  doorsAt(key: string) { return this.solids.get(key)?.doors ?? []; }
+  /** The pieces whose shop fronts belong to this one: itself, and what a drawn room stands in the place of. */
+  frontsOf(key: string) { return [key, ...(this.solids.get(key)?.fronts ?? [])]; }
   private outline(key: string) {
     let o = this.outlines.get(key);
     if (!o) { const s = this.solids.get(key); if (!s) return null; this.outlines.set(key, (o = outlineOf(s))); }
@@ -374,6 +417,31 @@ export class Rooms {
       if (x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.tris.some((t) => inTri(t, x, z))) return k;
     }
     return null;
+  }
+
+  /** The pieces a drawn outline (x, z) lies on: how much of each it covers (0 to 1), and how much of the drawing that is.
+   *  Counted in spots at least 25 cm apart. */
+  under(floorKey: string, line: [number, number][]) {
+    const inside = (x: number, z: number) => line.reduce((c, [ax, az], i) => {
+      const [bx, bz] = line[(i + 1) % line.length];
+      return (az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax ? !c : c;
+    }, false);
+    const reach = new THREE.Box3().setFromPoints(line.map(([x, z]) => new THREE.Vector3(x, 0, z))), out: { key: string; share: number; of: number }[] = [];
+    const size = Math.abs(line.reduce((a, [x, z], i) => { const [nx, nz] = line[(i + 1) % line.length]; return a + x * nz - nx * z; }, 0)) / 2;
+    for (const [key, s] of this.solids) {
+      if (s.floorKey !== floorKey) continue;
+      const { box: b, tris } = this.outline(key)!;
+      if (b.max.x < reach.min.x || b.min.x > reach.max.x || b.max.z < reach.min.z || b.min.z > reach.max.z) continue;
+      const step = Math.max(0.25, Math.sqrt(((b.max.x - b.min.x) * (b.max.z - b.min.z)) / 1500));
+      let all = 0, both = 0;
+      for (let x = b.min.x + step / 2; x < b.max.x; x += step) for (let z = b.min.z + step / 2; z < b.max.z; z += step) {
+        if (!tris.some((t) => inTri(t, x, z))) continue;
+        all++;
+        if (inside(x, z)) both++;
+      }
+      if (both) out.push({ key, share: both / all, of: Math.min(1, (both * step * step) / size) });
+    }
+    return out;
   }
 
   private fronts = new WeakMap<Edge, boolean>();
@@ -391,19 +459,21 @@ export class Rooms {
   doors(key: string): Door[] {
     const s = this.solids.get(key), o = this.outline(key), out: Door[] = [];
     if (!s || !o) return out;
-    if (s.door) {   // where the handles are; the wall nearest to them
+    for (const h of s.doors ?? []) {   // where the handles are; the wall nearest to them
       let best: { e: Edge; u: number; d: number } | null = null;
       for (const e of o.edges) {
-        const u = -e.nz * (s.door.x - e.ax) + e.nx * (s.door.z - e.az), w = e.nx * (s.door.x - e.ax) + e.nz * (s.door.z - e.az), d = Math.abs(w) + Math.max(0, -u, u - e.len) * 2;
+        const u = -e.nz * (h.x - e.ax) + e.nx * (h.z - e.az), w = e.nx * (h.x - e.ax) + e.nz * (h.z - e.az), d = Math.abs(w) + Math.max(0, -u, u - e.len) * 2;
         if (w > -0.3 && (!best || d < best.d)) best = { e, u: THREE.MathUtils.clamp(u, 0, e.len), d };
       }
-      if (best && best.d < 2) out.push({ side: 'front', x: best.e.ax - best.e.nz * best.u, y: o.lo, z: best.e.az + best.e.nx * best.u, nx: best.e.nx, nz: best.e.nz, half: 0.7 });
+      if (!best || best.d >= 2) continue;
+      const x = best.e.ax - best.e.nz * best.u, z = best.e.az + best.e.nx * best.u;
+      if (!out.some((d) => Math.hypot(d.x - x, d.z - z) < 1)) out.push({ side: 'front', x, y: o.lo, z, nx: best.e.nx, nz: best.e.nz, half: 0.7 });
     }
     for (const e of [...o.edges].sort((a, b) => b.len - a.len)) {
       if (!this.onCorridor(e, o.lo)) continue;
       const f = frontOf(e.len), u = f.door;
       const x = e.ax - e.nz * u, z = e.az + e.nx * u;
-      if (u > 0 && this.corridor.at(x + e.nx * 0.7, o.lo, z + e.nz * 0.7)) out.push({ side: 'corridor', x, y: o.lo, z, nx: e.nx, nz: e.nz, half: Math.min(0.7, f.bay / 2) });
+      if (u > 0 && this.corridor.at(x + e.nx * 0.7, o.lo, z + e.nz * 0.7)) out.push({ side: 'corridor', x, y: o.lo, z, nx: e.nx, nz: e.nz, half: below(s.floorKey) ? storeDoor(e.len).half : Math.min(0.7, f.bay / 2) });
     }
     return out;
   }
@@ -490,20 +560,33 @@ export class Rooms {
     return found;
   }
 
-  /** The room of a unit: all its pieces, with nothing between them, and what stands in it. */
-  build(keys: string[], look: RoomLook): Room {
+  /** The room of a unit: all its pieces, with nothing between them, and what stands in it, on the floor `first` to begin with. */
+  build(keys: string[], look: RoomLook, first?: string): Room {
     const solid = new Pieces(), glass = new Pieces(), flat = new Pieces(), ink = rgb(1, 1, 1), style = look.fit?.style ?? PLAIN, paint = new THREE.Color(style.wall), low = style.low ? new THREE.Color(style.low) : null;
-    const bounds = new THREE.Box3(), walls: Edge[] = [], shows: Edge[] = [], tris: number[][] = [], stretch = (e: Edge, u0: number, u1: number): Edge => ({ ax: e.ax - e.nz * u0, az: e.az + e.nx * u0, len: u1 - u0, nx: e.nx, nz: e.nz });
-    let head = HEAD, bottom = 0, longest: Edge | null = null;
+    const bounds = new THREE.Box3(), storeys = new Map<string, Level>(), stretch = (e: Edge, u0: number, u1: number, in_ = 0): Edge => ({ ax: e.ax - e.nz * u0 - e.nx * in_, az: e.az + e.nx * u0 - e.nz * in_, len: u1 - u0, nx: e.nx, nz: e.nz });
+    let longest: Edge | null = null;
     for (const key of keys) {
       const o = this.outline(key), s = this.solids.get(key);
       if (!o || !s) continue;
       const lo = o.lo, high = o.hi - lo, ceil = Math.min(HEAD, high - 0.1), others = new Set(keys.filter((k) => k !== key)), me = new Set([key]);
-      head = ceil; bottom = lo; bounds.union(o.box); tris.push(...o.tris);
-      for (const t of o.tris) {
-        const up = (y: number) => [0, 1, 2].map((k) => [t[k * 2], y, t[k * 2 + 1]]);
-        const f = up(lo + 0.015), c = up(lo + ceil);
-        flat.quad(f[0], f[1], f[2], f[2], [0, 1, 0], ink); flat.quad(c[0], c[1], c[2], c[2], [0, -1, 0], ink);
+      const level = storeys.get(s.floorKey) ?? { lo, ceil, tris: [], box: new THREE.Box3(), walls: [], shows: [], doors: [], steps: [], keep: [] }, { walls, shows } = level;
+      storeys.set(s.floorKey, level);
+      bounds.union(o.box); level.box.union(o.box); level.tris.push(...o.tris); level.doors.push(...this.doors(key)); level.keep.push(...(s.keep ?? []));
+      const upWells: number[][] = [], downWells: number[][] = [];   // the shop's own stair: through the ceiling here, out of the floor there
+      for (const t of s.stairs ?? []) {
+        const hole = shaft(t, s.keep ?? []), n = t.path.length, up = t.from === s.floorKey;
+        if (!hole || (!up && t.to !== s.floorKey)) continue;
+        const [a, b] = up ? [t.path[0], t.path[1]] : [t.path[n - 1], t.path[n - 2]], len = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = (b.x - a.x) / len, nz = (b.z - a.z) / len;
+        level.steps.push({ side: 'stair', x: b.x, y: lo, z: b.z, nx, nz, half: (Math.abs(nx) * (hole[3] - hole[1]) + Math.abs(nz) * (hole[2] - hole[0])) / 2 - 0.1 });
+        if (!up) { downWells.push(hole); continue; }
+        upWells.push(hole);
+        const [x0, z0, x1, z1] = [hole[0] + 0.01, hole[1] + 0.01, hole[2] - 0.01, hole[3] - 0.01], y0 = lo + ceil, y1 = t.path[n - 2].y + 0.015;   // the sides of the shaft, up to the next floor
+        solid.quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, 1], paint); solid.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, -1], paint);
+        solid.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [1, 0, 0], paint); solid.quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [-1, 0, 0], paint);
+      }
+      for (const [y, up, wells] of [[lo + 0.015, 1, downWells], [lo + ceil, -1, upWells]] as const) for (const t of o.tris) for (const q of cutOut(t, wells)) {
+        const c = [0, 1, 2].map((k) => [q[k * 2], y, q[k * 2 + 1]]);
+        flat.quad(c[0], c[1], c[2], c[2], [0, up, 0], ink);
       }
       const fronts = new Set(o.edges.filter((e) => this.onCorridor(e, lo))), glazed = new Map(o.edges.filter((e) => !fronts.has(e)).map((e) => [e, this.holes(e, lo, ceil)]));
       const ends = (e: Edge) => [[e.ax, e.az], [e.ax - e.nz * e.len, e.az + e.nx * e.len]];
@@ -519,6 +602,7 @@ export class Rooms {
         if (!longest || e.len > longest.len) longest = e;
         const outside = glazed.get(e);
         if (!outside) {
+          if (below(s.floorKey)) { walls.push(...this.storeFront(solid, e, lo, high, ceil, look.status, paint).map(([a, b]) => stretch(e, a, b, 0.08))); continue; }
           const f = frontOf(e.len);
           this.front(solid, glass, e, lo, high, ceil, look.status, paint);
           if (f.door < 0) shows.push(e); else for (const [a, b] of [[0, f.door - f.bay / 2], [f.door + f.bay / 2, e.len]]) if (b - a > 0.6) shows.push(stretch(e, a, b));
@@ -548,18 +632,22 @@ export class Rooms {
           }
           for (const r of wall) if (r.v0 < 0.01 && r.v1 > 0.12 && r.u1 - r.u0 > 0.15) solid.box(part, lo, r.u0, r.u1, 0.01, 0.1, -0.015, 0, SKIRT);
           if (!holes.length) solid.box(part, lo, 0, part.len, ceil - 0.15, ceil - 0.125, -0.012, 0, look.status, 0.5);   // a thin line in the colour of the unit's status
-          if (!holes.length && part.len > 0.7) walls.push(part);
-          else if (part.len > 0.5 && holes.some((h) => h.v0 < 0.1 && h.u1 - h.u0 > part.len * 0.7)) shows.push(part);
+          // things stand against it where it is bare, and are shown where it is glass down to the floor
+          const open = runs(holes), tall = runs(holes.filter((h) => h.v0 < 0.1));
+          let from = 0;
+          for (const [a, b] of [...open, [part.len, part.len]]) { if (a - from > 0.7) walls.push(stretch(part, from, a)); from = Math.max(from, b); }
+          for (const [a, b] of tall) if (b - a > 0.5) shows.push(stretch(part, Math.max(0, a), Math.min(part.len, b)));
         }
       }
     }
     const e = longest!, turn = new THREE.Vector2(-e.nz, e.nx), c = bounds.getCenter(new THREE.Vector3());
+    const levels = [...storeys.values()].sort((a, b) => a.lo - b.lo), rise = levels.slice(1).map((l, i) => l.lo - levels[i].lo);
     // the light panels: evenly over the room, measured along its walls
     const place = (x: number, z: number) => [(x - c.x) * turn.x + (z - c.z) * turn.y, -(x - c.x) * turn.y + (z - c.z) * turn.x], q = [Infinity, -Infinity, Infinity, -Infinity];
     for (const k of keys) for (const t of this.outline(k)?.tris ?? []) for (let i = 0; i < 6; i += 2) { const [a, b] = place(t[i], t[i + 1]); q[0] = Math.min(q[0], a); q[1] = Math.max(q[1], a); q[2] = Math.min(q[2], b); q[3] = Math.max(q[3], b); }
     const w = Math.max(1, q[1] - q[0]), d = Math.max(1, q[3] - q[2]);
     const across = style.round ? [2.6, 2.6] : [2.9, 2.3], tilt = ((style.tilt ?? 0) * Math.PI) / 180;
-    LAID.uRoomTurn.value.copy(turn); LAID.uRoomHead.value = head; LAID.uRoomLo.value = bottom; LAID.uRoomRound.value = style.round ? 1 : 0; LAID.uRoomSlats.value = style.slats ? 1 : 0;
+    LAID.uRoomTurn.value.copy(turn); LAID.uRoomHead.value = levels[0].ceil; LAID.uRoomLo.value = levels[0].lo; LAID.uRoomUp.value = Math.min(1e5, ...rise); LAID.uRoomRound.value = style.round ? 1 : 0; LAID.uRoomSlats.value = style.slats ? 1 : 0;
     LAID.uRoomGrid.value.set(w / Math.max(1, Math.round(w / across[0])), d / Math.max(1, Math.round(d / across[1])));
     LAID.uRoomAt.value.set(c.x + q[0] * turn.x - q[2] * turn.y, c.z + q[0] * turn.y + q[2] * turn.x);
     LAID.uFloorKind.value = FLOORS.indexOf(style.floor); LAID.uFloorA.value.set(style.a); LAID.uFloorB.value.set(style.b);
@@ -574,19 +662,23 @@ export class Rooms {
       return x;
     };
     const add = (g: THREE.BufferGeometry, m: THREE.Material, order: number, shadow: boolean) => { own.push(g); return mesh(g, m, order, shadow); };
-    const seen = [add(solid.geometry(), kit.surface, -2, true), add(flat.geometry(), kit.floor, -2, true)];
+    const shell = [add(solid.geometry(), kit.surface, -2, true), add(flat.geometry(), kit.floor, -2, true)];
     if (look.street) this.clean(glass, look.street);
     if (!glass.empty) add(glass.geometry(), kit.glass, 2, false);
-    const doors = keys.flatMap((k) => this.doors(k));
-    walls.sort((a, b) => b.len - a.len);
-    const full = look.fit?.fill({ lo: bottom, ceil: head, tris, box: bounds, turn, doors, walls, shows, seed: look.seed }) ?? null;
-    if (full) {
-      seen.push(add(full.goods, kit.surface, -2, true));
+    const filled: (Filled | null)[] = levels.map(() => null), begin = Math.max(0, levels.indexOf(storeys.get(first ?? '')!)), wait = levels.map((_, i) => i).sort((a, b) => Math.abs(a - begin) - Math.abs(b - begin));
+    let mirrors = false;
+    const more = () => {
+      const level = wait.shift();
+      if (level === undefined || !look.fit) return false;
+      const l = levels[level], full = (filled[level] = look.fit.fill({ ...l, level, levels: levels.length, turn, doors: [...l.doors, ...l.steps], walls: l.walls.sort((a, b) => b.len - a.len), seed: level ? `${look.seed}/${level}` : look.seed }));
+      const seen = [...shell, add(full.goods, kit.surface, -2, true)];
       add(full.patches, kit.contact, 1, false);
       if (full.panes) add(full.panes, kit.glass, 2, false);
-      if (full.mirror?.at.length) {   // the room again, turned over at the mirrors' wall
+      if (full.mirror?.at.length && !mirrors) {   // the room again, turned over at the mirrors' wall: one wall of the whole shop
+        mirrors = true;
         const { wall, out, at, soft } = full.mirror, n = new THREE.Vector2(-wall.nx, -wall.nz), x = wall.ax + n.x * out, z = wall.az + n.y * out, k = 2 * (n.x * x + n.y * z);
-        LAID.uGlassAt.value.set(x, z, n.x, n.y); LAID.uGlasses.value = Math.min(8, at.length); LAID.uGlassSoft.value = soft;
+        const { lo } = l;
+        LAID.uGlassLo.value = lo; LAID.uGlassAt.value.set(x, z, n.x, n.y); LAID.uGlasses.value = Math.min(8, at.length); LAID.uGlassSoft.value = soft;
         at.slice(0, 8).forEach((r, i) => LAID.uGlass.value[i].copy(r));
         LAID.uFlip.value.set(1 - 2 * n.x * n.x, 0, -2 * n.x * n.y, k * n.x, 0, 1, 0, 0, -2 * n.x * n.y, 0, 1 - 2 * n.y * n.y, k * n.y, 0, 0, 0, 1);
         for (const s of seen) {
@@ -595,11 +687,18 @@ export class Rooms {
           const x = mesh(s.geometry, kit.mirrors.get(m)!, -11, true);
           x.castShadow = false; x.matrix.copy(LAID.uFlip.value);
         }
-        mesh(add(plates(wall, bottom, out, at.slice(0, 8), soft), kit.sky, -12, false).geometry, kit.seal, -10, false);
+        mesh(add(plates(wall, lo, out, at.slice(0, 8), soft), kit.sky, -12, false).geometry, kit.seal, -10, false);
       }
-    }
+      return true;
+    };
+    more();
     group.name = 'ROOM';
-    return { group, box: bounds, solid: full?.solid ?? null, dispose: () => { group.removeFromParent(); for (const g of own) g.dispose(); } };
+    const any = look.fit || levels.some((l) => l.keep.length);   // an empty shop still has its columns and its stair
+    const at: SolidAt = (x, z, y) => {
+      const i = levels.reduce((b, l, k) => (Math.abs(l.lo - y) < Math.abs(levels[b].lo - y) ? k : b), 0);
+      return filled[i]?.solid(x, z) ?? levels[i].keep.some((k) => x > k[0] - 0.27 && x < k[2] + 0.27 && z > k[1] - 0.27 && z < k[3] + 0.27);
+    };
+    return { group, box: bounds, solid: any ? at : null, more, dispose: () => { group.removeFromParent(); for (const g of own) g.dispose(); } };
   }
   /** Frees the shaders of the rooms when the 3D view closes. */
   release() { if (this.made) for (const m of [this.made.surface, this.made.floor, this.made.glass, this.made.contact, this.made.sky, this.made.seal, ...this.made.mirrors.values()]) m.dispose(); this.made = null; }
@@ -615,6 +714,25 @@ export class Rooms {
         glass.quad(a.toArray(), b.toArray(), c.toArray(), c.toArray(), n.toArray(), BOARD);
       }
     }
+  }
+
+  /** The wall of a store on its corridor: as the painted ones (three/indoors.ts), but real, with its steel door open.
+   *  Returns the bare stretches of wall beside the door. */
+  private storeFront(solid: Pieces, e: Edge, lo: number, high: number, ceil: number, status: THREE.Color, paint: THREE.Color): [number, number][] {
+    const { mid, half } = storeDoor(e.len), H = STORE.high, W = 0.08, hole: Rect[] = half > 0 ? [{ u0: mid - half, u1: mid + half, v0: 0, v1: H }] : [], wall = rgb(...STORE.wall), door = rgb(...STORE.door), dark = rgb(0.14, 0.16, 0.18);
+    for (const r of pierce(e.len, high, hole, [false, false]).wall) solid.face(e, lo, r, 0, wall);
+    for (const r of pierce(e.len, ceil, hole, [false, false]).wall) solid.face(e, lo, r, -W, paint);
+    solid.box(e, lo, 0, e.len, high - 0.1, high - 0.04, 0, 0.012, status, 0.45);
+    if (!hole.length) return [[0, e.len]];
+    const rim = STORE.rim, bar = (u0: number, u1: number, v0: number, v1: number) => solid.box(e, lo, u0, u1, v0, v1, -W - 0.015, 0.015, dark);
+    bar(mid - half - rim, mid - half, 0, H + rim); bar(mid + half, mid + half + rim, 0, H + rim); bar(mid - half, mid + half, H, H + rim);
+    solid.box(e, lo, mid - 0.22, mid + 0.22, 2.26, 2.52, 0, 0.012, BOARD, 0.12);   // blank: its number goes here
+    const wide = 2 * half - 0.02, h = mid - half + 0.01;   // the leaf stands open into the room
+    solid.box(e, lo, h, h + 0.045, 0.01, H - 0.01, -W - 0.02 - wide, -W - 0.02, door);
+    solid.box(e, lo, h - 0.05, h + 0.095, 1.02, 1.05, -W - 0.02 - wide + 0.05, -W - 0.02 - wide + 0.17, STEEL);
+    const beside: [number, number][] = [[0, mid - half - rim], [mid + half + rim, e.len]];
+    for (const [a, b] of beside) { solid.box(e, lo, a, b, 0.01, 0.12, 0, 0.012, SKIRT); solid.box(e, lo, a, b, 0.01, 0.1, -W - 0.015, -W, SKIRT); }
+    return beside.filter(([a, b]) => b - a > 0.7);
   }
 
   /** A shop front on the corridor: as the painted ones (three/indoors.ts), but real, with its door open. */

@@ -186,8 +186,8 @@ export class UnitBatch {
     for (const r of this.range.get(unit) ?? []) for (let i = r.v0; i < r.v1; i++) { c.setXYZ(i, color.r, color.g, color.b); e.setXYZ(i, glow.r * glowBy, glow.g * glowBy, glow.b * glowBy); }
     c.needsUpdate = e.needsUpdate = true;
   }
-  /** Works out the shop fronts for the walk; returns the way they run. */
-  fronts(onCorridor: (x: number, y: number, z: number) => boolean) { return wallsOf(this.layer.object.geometry, [...this.range.values()].flat(), onCorridor); }
+  /** Works out the shop fronts for the walk; returns the way they run. `street`: on floors below this height they are the doors of stores. */
+  fronts(onCorridor: (x: number, y: number, z: number) => boolean, street?: number) { return wallsOf(this.layer.object.geometry, [...this.range.values()].flat(), onCorridor, street); }
 }
 
 /** The outlines of the "Sharp" and "Blueprint" looks: one set of lines per call, sorted by floor like the meshes. */

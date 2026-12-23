@@ -4,12 +4,17 @@
 #   Map data © OpenStreetMap contributors (ODbL). A map outline is the ROOF EDGE traced from aerial imagery: expect ±1-2 m.
 # EVERYTHING ELSE below is an ESTIMATE from public photos (2026-12-17): storey height, hall width, atrium, tower.
 # Replace estimates with management's numbers or your own measurements (README.md §3), then rebuild.
-# This file is a TEMPLATE: it has no units. Make the real spec from the units in the database with
+# This file is a TEMPLATE: the units come from the database (only the big shops of the two lower floors have their place
+# here, under `units:` of their floors). Make the real spec with
 #   scripts/build_3d.sh --rough-init projects/medhanialem/rough_spec.draft.yaml projects/medhanialem/rough_spec.yaml
 building: medhanialem
 # Raise draft_revision whenever this draft changes: scripts/project.sh <name> model then makes rough_spec.yaml from the
 # draft again (old one kept as rough_spec.yaml.bak) instead of from an out-of-date rough_spec.yaml.
-draft_revision: 4            # 4 = main entrance + alley (2026-12-22); 3 = tip, back, atrium (2026-12-21)
+draft_revision: 6            # 6 = `place:` for the true sun (2026-12-23); 5 = the two lower floors joined, stairs, underground;
+                             # 4 = main entrance + alley; 3 = tip, back, atrium (2026-12-21)
+
+# Where it stands and which way the main front looks (footprint_from_map.geojson): the clock in the 3D view uses it for the sun.
+place: { lat: 8.9972, lon: 38.7862, utc_offset: 3, front_bearing_deg: 105.8 }
 
 footprint:
   # Outline of the ground floor = the whole 5-level mall podium. The 6 tower floors (5-10) have their own, smaller outline below.
@@ -43,13 +48,31 @@ back:
   smooth: true
 
 # [owner photos 2026-12-22] the main door is on the front, on the left part under the tower (floors 6-10), at the
-# right end of the tower glass; behind it a straight alley through the ground-floor shops to the hall. The alley is
-# common area: the street-side shops of that floor are made narrower, not fewer. The door itself (steps, glass box
-# over it, granite) and the alley's look are in facade_spec.yaml `entrance:`.
+# right end of the tower glass; behind it a straight entrance hall between the big shops, right through to the back.
+# It is common area. The door itself (steps, glass box over it, granite) and the look of the hall are in
+# facade_spec.yaml `entrance:`.
+# [owner 2026-12-23] "at the end of the door on the ground there is a stair": see `stairs:`. The hall is two floors
+# high up to hall_to_y_m [owner photo 2026-12-22: lamps hang from the ceiling of floor 1, a gallery with a balustrade
+# crosses the end]; there the floor of floor 1 begins, and behind its balustrade stands the stair.
 entrance:
   centre_x_m: 19.5           # ESTIMATE: under the tower, right of its middle (photo: tower glass on the left of the door)
   width_m: 6.0               # ESTIMATE from the alley photo: two rows of lamps and glass kiosks between the shop fronts
-  floors: ["ground"]
+  floors: ["ground", "1"]
+  hall_to_y_m: 14.6          # ESTIMATE: where the gallery of floor 1 crosses the hall
+
+# [owner 2026-12-23] the stairs. x_m = along the street, y_m = from the front backwards; the box is the hole in the slabs
+# the stairs go through. first = the way one walks at the start (left/right along the street, front/back across).
+# main: at the end of the entrance hall, two flights per floor across it, the first one rising to the left (photo), from
+# the underground stores up to the top floor of the mall. A 1 m passage to the back door stays free on its left.
+# G01 ... G12: the big shops have the ground floor AND floor 1: one straight flight inside each of them.
+# ESTIMATE: every place below; change x_m / y_m here when you have measured them.
+stairs:
+  - {id: main, from: "b1", to: "4", x_m: [17.5, 21.4], y_m: [16.2, 19.1], turns: true, first: left}
+  - {id: G01, unit: G01, from: "ground", to: "1", x_m: [8.3, 9.7], y_m: [13.0, 18.9], first: back}
+  - {id: G03, unit: G03, from: "ground", to: "1", x_m: [10.2, 11.5], y_m: [14.0, 19.9], first: back}
+  - {id: G05, unit: G05, from: "ground", to: "1", x_m: [33.7, 35.1], y_m: [13.0, 18.9], first: back}
+  - {id: G07, unit: G07, from: "ground", to: "1", x_m: [35.7, 37.5], y_m: [13.0, 18.9], first: back}
+  - {id: G12, unit: G12, from: "ground", to: "1", x_m: [67.9, 69.3], y_m: [16.0, 21.9], first: back}
 
 floor_to_floor_m: 3.8        # ESTIMATE: storeys look slightly taller than 3.5 m on the facade photos
 slab_thickness_m: 0.3
@@ -77,14 +100,47 @@ facade_photos: []
 floors:
   # [photo] street side shows ground + 3 open-gallery floors + a glazed top floor = 5 levels (the podium),
   # plus [owner] 6 tower floors on the left part = 11 levels in total.
-  # The interior photo also seems to show a level BELOW the atrium floor: if there is a basement with shops,
-  # add  {key: "b1", name: "Basement"}  FIRST in this list (the lowest floor listed is the atrium floor, with no void).
+  # [owner 2026-12-23] under the ground floor there is an UNDERGROUND floor, divided like floor 2: 13 shops along the
+  # front (people come down to them from the street, one stair every 10 m: facade_spec.yaml `underground:`), and behind
+  # them the corridor and the back units, which are stores.
+  - {key: "b1", name: "Underground", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3, atrium: false, split_like: "2"}   # split_like: the same walls as that floor
+  # [owner 2026-12-23] "the first two floors are fused": ground and floor 1 belong together, and every shop on them goes
+  # right through from the front to the back, with no alley in the middle (corridor: none). In street units of about
+  # 6.5 m, from the tower end to the tip:
+  #   G01 bank (2 units) | G03 men's and women's clothing (2) | main entrance | G05 bank (2) | G07 big fast food (5) |
+  #   G12 men's and women's clothing at the tip (2)
+  # x_m = [from, to] in metres along the street (null = to the end of the building): change the numbers to move a wall,
+  # or give a shop its own line to split one. `part_of`: the same shop on floor 1; it is no unit of its own in the app.
+  # `use` only sets how the front looks here; what is IN a shop is chosen in the app (Units, or while walking).
+  - key: "ground"
+    name: "Ground Floor"
+    front_setback_m: 2.5
+    back_setback_m: 2.5
+    tip_setback_m: 0.3
+    corridor: {layout: none}
+    units:
+      - {number: "G01", x_m: [null, 9.95], use: bank}
+      - {number: "G03", x_m: [9.95, 16.5], use: clothing}
+      - {number: "G05", x_m: [22.5, 35.4], use: bank}
+      - {number: "G07", x_m: [35.4, 67.6], use: fastfood}
+      - {number: "G12", x_m: [67.6, null], use: clothing}
+  - key: "1"
+    name: "Floor 1"
+    front_setback_m: 2.5
+    back_setback_m: 2.5
+    tip_setback_m: 0.3
+    corridor: {layout: none}
+    units:
+      - {number: "101", part_of: "G01", x_m: [null, 9.95], use: bank}
+      - {number: "103", part_of: "G03", x_m: [9.95, 16.5], use: clothing}
+      - {number: "105", part_of: "G05", x_m: [22.5, 35.4], use: bank}
+      - {number: "107", part_of: "G07", x_m: [35.4, 67.6], use: fastfood}
+      - {number: "112", part_of: "G12", x_m: [67.6, null], use: clothing}
+  # The mall with its corridor and shops on both sides starts on floor 2, which is the floor of the open atrium.
   # [owner photos 2026-12-18] ground..3 have OPEN GALLERIES on the street side: the outline (roof edge on the map) is the
   # railing line, the shop fronts stand ~2.5 m behind it (ESTIMATE from the photos). The gallery slabs, dark slab edges,
   # glass railings and shop fronts are made by blender/facade_kit.py.
-  - {key: "ground", name: "Ground Floor", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
-  - {key: "1", name: "Floor 1", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
-  - {key: "2", name: "Floor 2", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
+  - {key: "2", name: "Floor 2", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3, atrium: false}
   - {key: "3", name: "Floor 3", front_setback_m: 2.5, back_setback_m: 2.5, tip_setback_m: 0.3}
   - key: "4"
     name: "Floor 4"

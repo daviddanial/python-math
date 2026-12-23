@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { addPatch } from './gpu';
+import type { Sky } from './sun';
 import { loadSkyEnv } from './textures';
 
 /**
@@ -16,44 +17,22 @@ import { loadSkyEnv } from './textures';
 /** Sky colours from the zenith down to the ground (the dome and the glass reflections use the same ones). */
 export const SKY = {
   day: { top: '#4f86c9', mid: '#9dc1ea', horizon: '#e9eef4', ground: '#8f9190' },
-  golden: { top: '#2b4a7a', mid: '#c48d6e', horizon: '#f3b982', ground: '#5e4b40' },
   night: { top: '#02060f', mid: '#0a1430', horizon: '#232640', ground: '#07080b' },
 } as const;
 /** The 3D view's background (and fog) at night: the sky just above the horizon, so distant neighbours fade into it. */
 export const NIGHT_BG = '#121a30';
 
-function skyPalette(nightFactor: number) {
-  const c = (hex: string) => new THREE.Color(hex);
-  const t = THREE.MathUtils.clamp(nightFactor, 0, 1);
-  if (t <= 0.5) {
-    const k = t * 2;
-    return {
-      top: c(SKY.day.top).lerp(c(SKY.golden.top), k),
-      mid: c(SKY.day.mid).lerp(c(SKY.golden.mid), k),
-      horizon: c(SKY.day.horizon).lerp(c(SKY.golden.horizon), k),
-      ground: c(SKY.day.ground).lerp(c(SKY.golden.ground), k),
-    };
-  }
-  const k = (t - 0.5) * 2;
-  return {
-    top: c(SKY.golden.top).lerp(c(SKY.night.top), k),
-    mid: c(SKY.golden.mid).lerp(c(SKY.night.mid), k),
-    horizon: c(SKY.golden.horizon).lerp(c(SKY.night.horizon), k),
-    ground: c(SKY.golden.ground).lerp(c(SKY.night.ground), k),
-  };
+const skyPalette = (s: Sky) => ({ top: new THREE.Color(s.top), mid: new THREE.Color(s.mid), horizon: new THREE.Color(s.horizon), ground: new THREE.Color(s.ground) });
+function skyColor({ top, mid, horizon, ground }: ReturnType<typeof skyPalette>, y: number, band = 0.25) {   // y: -1 (straight down) … 1 (straight up)
+  if (y < 0) return horizon.clone().lerp(ground, Math.min(1, -y * 6));
+  return y < band ? horizon.clone().lerp(mid, y / band) : mid.clone().lerp(top, Math.min(1, (y - band) / (1 - band)));
 }
 
-function skyColor(nightFactor: number, y: number) {   // y: -1 (straight down) … 1 (straight up)
-  const { top, mid, horizon: hor, ground: gr } = skyPalette(nightFactor);
-  if (y < 0) return hor.clone().lerp(gr, Math.min(1, -y * 6));
-  return y < 0.25 ? hor.clone().lerp(mid, y / 0.25) : mid.clone().lerp(top, Math.min(1, (y - 0.25) / 0.75));
-}
-
-function skyDomeGeometry(night: boolean, pale = 0, nightFactor?: number) {
-  const nf = nightFactor ?? (night ? 1 : 0);
-  const geo = new THREE.SphereGeometry(1, 48, 24);
+function skyDomeGeometry(night: boolean, pale = 0, sky?: Sky) {
+  const colors = skyPalette(sky ?? SKY[night ? 'night' : 'day']);
+  const geo = new THREE.SphereGeometry(1, 48, 48);
   const pos = geo.getAttribute('position'), col: number[] = [], white = new THREE.Color('#e4e9ee');
-  for (let i = 0; i < pos.count; i++) { const c = skyColor(nf, pos.getY(i)).lerp(white, pale); col.push(c.r, c.g, c.b); }
+  for (let i = 0; i < pos.count; i++) { const c = skyColor(colors, pos.getY(i), sky ? 0.17 : 0.25).lerp(white, pale); col.push(c.r, c.g, c.b); }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return geo;
 }
@@ -99,14 +78,15 @@ export function reflections(gl: THREE.WebGLRenderer, night: boolean, onUpgraded?
   return t;
 }
 
-/** A sky round the camera (walking, golden hour, and night): smooth gradient dome, stars appearing after dusk. Never clickable. */
-export function SkyDome({ night, nightFactor }: { night: boolean; nightFactor?: number }) {
+/** A sky round the camera (walking, any hour on the clock, and night): smooth gradient dome, stars appearing after dusk. Never
+ *  clickable. `sky`: the colours of that hour (three/sun.ts). */
+export function SkyDome({ night, nightFactor, sky: colors }: { night: boolean; nightFactor?: number; sky?: Sky }) {
   const nf = nightFactor ?? (night ? 1 : 0);
-  const bucket = Math.round(nf * 20) / 20;   // quantize to 20 smooth steps so dragging the sun slider stays effortless
+  const bucket = Math.round(nf * 20) / 20;
   const camera = useThree((s) => s.camera);
   const sky = useMemo(() => {
     const g = new THREE.Group();
-    const dome = new THREE.Mesh(skyDomeGeometry(night, 0, bucket), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, dithering: true }));
+    const dome = new THREE.Mesh(skyDomeGeometry(night, 0, colors), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, dithering: true }));
     dome.renderOrder = -1000;
     g.add(dome);
     if (bucket > 0.55) {
@@ -129,7 +109,7 @@ export function SkyDome({ night, nightFactor }: { night: boolean; nightFactor?: 
     g.traverse((o) => { o.frustumCulled = false; o.raycast = () => {}; o.userData.walkIgnore = true; });
     g.userData.walkIgnore = true;
     return g;
-  }, [night, bucket]);
+  }, [night, bucket, colors]);
   useFrame(() => {
     const cam = camera as THREE.PerspectiveCamera;
     sky.position.copy(cam.position);
@@ -168,7 +148,8 @@ export const NIGHT = { value: 0 };
  * Lit windows at night, drawn by the shader from the world position (no texture, no new geometry):
  *  - 'tower': the dark plane behind the curtain wall and the punched windows; each glass panel (1.5 m) of each floor
  *    (3.8 m) is an office, lit or not, warm or cool white;
- *  - 'site': the neighbours' walls (3.3 m storeys, from cad/surroundings_from_osm.py); a window in the middle of each bay.
+ *  - 'site': the neighbours' walls (3.3 m storeys, from cad/site_to_sculta.py); a window in the middle of each bay. By day
+ *    the same windows are a shade darker than the wall, so the plain blocks of the map have a scale.
  * Vertical faces only, so roofs and ground stay dark.
  */
 export function patchLitWindows(m: THREE.MeshStandardMaterial, kind: 'tower' | 'site') {
@@ -180,6 +161,12 @@ export function patchLitWindows(m: THREE.MeshStandardMaterial, kind: 'tower' | '
       .replace('#include <project_vertex>', '#include <project_vertex>\nvLitPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLitN = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLitPos;\nvarying vec3 vLitN;\nuniform float uNight;')
+      .replace('#include <color_fragment>', kind === 'tower' ? '#include <color_fragment>' : `#include <color_fragment>
+        if (abs(vLitN.y) < 0.5) {
+          vec2 q = vec2(dot(vLitPos.xz, normalize(vec2(-vLitN.z, vLitN.x))) / ${bay}, vLitPos.y / ${storey}), w = fwidth(q) + 1e-4, f = fract(q);
+          vec2 pane = smoothstep(vec2(0.22, 0.3) - w, vec2(0.22, 0.3) + w, f) * (1.0 - smoothstep(vec2(0.78) - w, vec2(0.78) + w, f));
+          diffuseColor.rgb *= 1.0 - 0.36 * mix(pane.x * pane.y, 0.27, smoothstep(0.25, 0.8, max(w.x, w.y)));   // too small to tell apart: their average
+        } else diffuseColor.rgb *= 0.87;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (uNight > 0.2 && abs(vLitN.y) < 0.5) {
           float nightFade = smoothstep(0.2, 0.85, uNight);

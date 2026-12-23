@@ -127,9 +127,28 @@ Example: `projects/medhanialem/rough_spec.draft.yaml` (5-level mall + 6 tower fl
 | `tip: {path, smooth: false}` / `tip_setback_m` | top level / per floor | a block at one end with flat walls and no gallery (its own facade in `facade_spec.yaml` `tip:`) |
 | `corridor.atrium_from_x_m`, `atrium_to_x_m`, `atrium_centre_y_m`, `atrium_round_ends` | top level | where the open void runs, and galleries that curve round its ends |
 | `entrance: {centre_x_m, width_m, floors: ["ground"]}` | top level | the main door: on those floors the street-side shop row leaves an **alley** from the shop fronts to the hall, `width_m` wide, centred at `x = centre_x_m`. The alley is common area; the row's shops get narrower, never fewer. The layout gets `floors[].entrance.alley`; the door and the alley's look come from `facade_spec.yaml` `entrance:` |
+| `entrance.floors: ["ground", "1"]`, `entrance.hall_to_y_m: 14.6` | top level | a hall two floors high behind the main door: on the upper floor the hall is open up to that line, there a gallery crosses it |
+| `stairs: [{id, from, to, x_m: [a, b], y_m: [c, d], first, turns, unit}]` | top level | stairs. The box (metres) is the hole in the slabs. `first` = the way one walks at the start (`left`/`right` along the street, `front`/`back` across). `turns: true` = two flights per floor with a landing. `unit: G05` = the shop's own stair, inside it. The person view walks up and down them |
+| `x_m: [from, to]` | per unit | where the unit begins and ends along the street, instead of a size. `null` = to the end of the building. The units of one row all have it, or none |
+| `part_of: "G05"` | per unit | this piece belongs to a shop on the floor below. It is drawn, but it is no unit of its own: not in the database, not counted by `--expect` |
+| `use: bank` | per unit | how the front looks and what the person view shows as long as nobody has chosen the kind in the app (short names: `web/src/three/shopKinds.ts`) |
+| `split_like: "2"` | per floor | the same walls as that floor. The units take its places in the order of the list: front row left to right, then the back row. Both floors need the same number of units |
+| `key: "b1"` | per floor | a floor under the ground (`b1`, `b2` …): it gets a negative height by itself. The street side (sunken walk, stairs from the pavement) is in `facade_spec.yaml` `underground:` |
+| `place: {lat, lon, utc_offset, front_bearing_deg}` | top level | where the building stands and which way its front faces (degrees from north, clockwise; 90 = east). The 3D's clock puts the sun where it really is (`docs/3D_VIEW.md`) |
 | `draft_revision: N` | top level | in a project's `rough_spec.draft.yaml`: raise it when the draft changes, so `scripts/project.sh <name> model` makes `rough_spec.yaml` from the draft again (old one kept as `.bak`) |
 
 Each unit row is spread over the length that is really inside the (curved, set-back) outline, so end units are not pushed off the curve.
+
+**Shops joined over two floors.** Give both floors `corridor: {layout: none}`, so every shop goes through from the front to the back.
+On the lower floor list the shops with `x_m`; on the upper floor the same pieces with `part_of`; and one stair with `unit:` for each.
+In the app there is one unit per shop, with the size of both floors. Example: `projects/medhanialem/rough_spec.draft.yaml`.
+
+**Units drawn in the app** (Edit 3D map → Draw a new unit) stay as drawn: `--rough-init` leaves them out of the spec and says so,
+so no wall moves for them. Name one on its floor in the template and it becomes a unit of the plan (then remove its drawing).
+
+**Units the plan has no place for.** When a floor of the template gives its units their places (`x_m`), units of the app it does not name
+are left out: `--rough-init` prints a WARNING with their numbers and writes them under `left_out:` in the spec.
+They keep working in the app, only the 3D does not show them. Give them a place in the plan, or take them out of the app.
 The detailed facade (curtain wall, bands, shop fronts, galleries, roof) is a second step: `blender/FACADE_DETAIL.md`.
 
 ## 3. Build

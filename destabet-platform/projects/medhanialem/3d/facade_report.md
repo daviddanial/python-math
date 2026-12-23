@@ -1,28 +1,28 @@
-# Facade kit report: medhanialem.blend
+# Facade kit report: m.blend
 
-- shop fronts: 100 (SHOP_* objects, each linked to the unit behind it)
-- facade objects: 228, faces before modifiers: 60686
+- shop fronts: 79 (SHOP_* objects, each linked to the unit behind it)
+- facade objects: 198, faces before modifiers: 62868
 
 | value | is | source | note |
 |---|---|---|---|
 | `floor_to_floor` | 3.8 | **PHOTO** | same as rough_spec; galleries ~3.8 m apart on photo 2 |
 | `slab_thickness` | 0.3 | **ASSUMED** |  |
-| `materials.curtain_glass` | #2f8a8f | **PHOTO** | blue-green, photos 1 and 3 |
-| `materials.spandrel_glass` | #1f5c63 | **PHOTO** |  |
-| `materials.glazed_floor_glass` | #3a9a7a | **PHOTO** | greener glass of the podium top floor, photos 1 and 2 |
-| `materials.aluminium_frame` | #2b2f33 | **PHOTO** |  |
-| `materials.aluminium_white` | #e8eaeb | **PHOTO** |  |
-| `materials.slab_edge` | #121314 | **PHOTO** | near-black gallery edges, photos 2 and 3 |
-| `materials.gallery_ceiling` | #e6e4df | **PHOTO** |  |
-| `materials.shop_fascia` | #2a2d31 | **PHOTO** |  |
-| `materials.soffit` | #7f5038 | **PHOTO** | muted brown/copper overhang, photo 1 (#9a5a35 rendered too orange) |
-| `materials.render_wall` | #d4d0c8 | **ASSUMED** | not used while the back mirrors the front |
-| `materials.tip_frame` | #eef0f1 | **PHOTO** | white window frames and roof canopy of the tip block |
-| `materials.tip_spandrel` | #b9bec2 | **PHOTO** | grey bands at the floor lines of the tip block |
-| `materials.tip_glass` | #5f8f8c | **PHOTO** | grey-green windows of the tip block |
-| `materials.cladding_grey` | #c9cdd0 | **PHOTO** | light grey panels of the tower's right side |
-| `materials.window_glass` | #22333a | **PHOTO** | dark punched windows |
-| `materials.crown_glass` | #4f9e86 | **PHOTO** | green ribbon glass of the tower's top floor |
+| `materials.curtain_glass` | #1d646b | **PHOTO** | deeper blue-green reflective glass, calibrated from 2026-12-22 photos |
+| `materials.spandrel_glass` | #133f46 | **PHOTO** | deep teal spandrel panels behind mullions |
+| `materials.glazed_floor_glass` | #2a7f68 | **PHOTO** | richer translucent emerald-teal glass of the podium top floor |
+| `materials.aluminium_frame` | #25292d | **PHOTO** |  |
+| `materials.aluminium_white` | #dce0e3 | **PHOTO** | soft off-white so bright sunlight does not clip highlights |
+| `materials.slab_edge` | #1c1e21 | **PHOTO** | weathered dark charcoal gallery slab bands |
+| `materials.gallery_ceiling` | #dcd9d2 | **PHOTO** |  |
+| `materials.shop_fascia` | #24272b | **PHOTO** |  |
+| `materials.soffit` | #7a4d36 | **PHOTO** | muted brown/copper overhang |
+| `materials.render_wall` | #cbc6be | **ASSUMED** | not used while the back mirrors the front |
+| `materials.tip_frame` | #e2e5e7 | **PHOTO** | soft off-white window frames and roof canopy of the tip block |
+| `materials.tip_spandrel` | #9fa5aa | **PHOTO** | medium slate-grey bands at the floor lines of the tip block |
+| `materials.tip_glass` | #3d6e6e | **PHOTO** | deeper grey-green windows of the tip block |
+| `materials.cladding_grey` | #8f969c | **PHOTO** | slate-grey ACP cladding panels of the tower side (matches photos & texture) |
+| `materials.window_glass` | #18272e | **PHOTO** | dark punched windows |
+| `materials.crown_glass` | #367d6a | **PHOTO** | richer green ribbon glass of the tower's top floor |
 | `materials.fire_stair` | #2d2a28 | **PHOTO** | dark steel fire-escape cage |
 | `materials.granite_black` | #16171a | **PHOTO** | polished black granite steps at the main door |
 | `materials.granite_grey` | #8e8a84 | **PHOTO** | grey speckled granite piers each side of the door |
@@ -36,12 +36,13 @@
 | `podium.shops.bay_max` | 1.6 | **PHOTO** | glass bays ~1.5 m on photo 3; curved fronts are flat bays |
 | `podium.shops.door_width` | 1.8 | **ASSUMED** | double glass door; doors are behind signs/railings on all photos |
 | `podium.shops.door_height` | 2.4 | **ASSUMED** |  |
+| `podium.shops.door_every` | 11 | **ASSUMED** | a shop front longer than this gets several doors (bank 1, fast food 3) |
 | `podium.shops.transom` | 2.6 | **PHOTO** | horizontal frame line across the shop glass, photo 3 |
 | `podium.shops.glass_top` | 3.05 | **PHOTO** | glass runs almost to the gallery ceiling |
 | `podium.shops.frame_width` | 0.06 | **PHOTO** | thin dark aluminium frames |
 | `podium.shops.sign_height` | 0.5 | **PHOTO** | separate sign boards over the glass, all different widths (photo 3) |
 | `podium.shops.display_depth` | 3.2 | **ASSUMED** | shop room depth: 0.9 was a display box; deepened 2026-12-21 for interior views |
-| `podium.shop_floors` | ["ground", "1", "2", "3"] | **PHOTO** |  |
+| `podium.shop_floors` | ["b1", "ground", "1", "2", "3"] | **PHOTO** | b1 = the underground shops, OWNER 2026-12-23 |
 | `podium.columns.spacing` | 8.0 | **ASSUMED** | white columns between shops (one visible on photo 3); structural grid not visible |
 | `podium.columns.size` | 0.45 | **PHOTO** |  |
 | `podium.gallery_levels` | ["1", "2", "3", "4"] | **PHOTO** | slab edges at these floor lines run out to the railing line (4 = roof of gallery 3) |
@@ -55,10 +56,21 @@
 | `podium.glazed_floors` | ["4"] | **PHOTO** | green glass band above the 3rd gallery, photos 1 and 2 |
 | `entrance.canopy.floors` | ["1"] | **PHOTO** | the teal glass box over the door covers the first-floor gallery |
 | `podium.front_smooth` | true | **PHOTO** | galleries are one continuous curve on photos 2 and 3 |
+| `entrance.step_overhang` | 1.0 | **PHOTO** | the steps run past the piers on both sides |
+| `underground.floor` | b1 | **OWNER** |  |
+| `underground.walk_width` | 2.2 | **ASSUMED** | open to the sky, from the ground-floor gallery's edge to the wall under the pavement |
+| `underground.coping_width` | 0.3 | **ASSUMED** |  |
+| `underground.stair_width` | 1.5 | **ASSUMED** |  |
+| `underground.landing_length` | 2.0 | **ASSUMED** | the landing is also the bridge from the pavement to the ground-floor shops |
+| `underground.stair_every` | 10 | **OWNER** | metres along the street, counted from the main door both ways |
+| `underground.tread` | 0.28 | **ASSUMED** |  |
+| `underground.riser_max` | 0.175 | **ASSUMED** | 22 steps for one floor of 3.8 m |
+| `underground.from_x_m` | 4.0 | **ASSUMED** | left end: beside the tower's white corner column, which stands on the ground |
+| `underground.to_x_m` | 64.0 | **ASSUMED** | right end: past the last shop, before the tip block |
+| `underground.first_from_entrance` | 1.0 | **ASSUMED** | from the edge of the main door's platform to the foot of the first stair; all go down towards the door |
 | `entrance.recess` | 1.5 | **PHOTO** | the door glass stands this far behind the shop-front line, between the piers |
 | `entrance.steps` | 3 | **PHOTO** | photo 1 shows ~5 steps; here the walk is only one slab (0.3 m) above the street, so 3 low ones |
 | `entrance.step_tread` | 0.5 | **ASSUMED** |  |
-| `entrance.step_overhang` | 1.0 | **PHOTO** | the steps run past the piers on both sides |
 | `entrance.door_width` | 2.4 | **PHOTO** | double glass door in the middle bay |
 | `entrance.door_height` | 2.6 | **PHOTO** | transom line across the whole glass front at the door head |
 | `entrance.pier_width` | 0.9 | **PHOTO** | grey speckled granite (texture drawn here, not the photo) |
@@ -72,7 +84,7 @@
 | `tip.wall_setback` | 0.3 | **ASSUMED** | wall zone; = tip_setback_m of ground..3 in rough_spec |
 | `tip.balcony_setback` | 1.5 | **PHOTO** | = tip_setback_m of floor 4 in rough_spec |
 | `tip.balcony_floors` | ["4"] | **PHOTO** | top floor: balcony with a glass railing on steel posts |
-| `tip.shop_floors` | ["ground"] | **PHOTO** | shop glass at street level |
+| `tip.shop_floors` | ["ground", "1"] | **OWNER** | 2026-12-23: men's and women's clothing at the tip, on both lower floors |
 | `tip.sign_band_floors` | ["ground", "1"] | **PHOTO** | full-width sign bands over the ground and first-floor shops (boards left blank) |
 | `tip.mullion_spacing` | 1.5 | **PHOTO** | big windows in white frames |
 | `tip.mullion_width` | 0.12 | **PHOTO** |  |
@@ -81,6 +93,8 @@
 | `tip.sill_height` | 0.9 | **PHOTO** | transom across the windows |
 | `tip.canopy_projection` | 0.9 | **PHOTO** | flat white roof canopy over the balcony |
 | `tip.canopy_post_spacing` | 6.0 | **PHOTO** | thin white posts on the balcony edge |
+| `tip.shop_doors` | 2 | **ASSUMED** | double doors at street level, one in the middle of each of the first walls from the front |
+| `tip.shop_sign_band` | 0.6 | **PHOTO** | dark band with a blank board over the shop glass |
 | `tip.roof_sign.width` | 9.0 | **PHOTO** |  |
 | `tip.roof_sign.height` | 1.6 | **PHOTO** | the big roof sign's frame only: no lettering or logo is modelled |
 | `tower.floors` | ["5", "6", "7", "8", "9", "10"] | **PHOTO** |  |
@@ -129,4 +143,4 @@
 | `tower.roof_overhang.insets_per_face` | 3 | **PHOTO** | white rectangles in the underside, photo 1 |
 | `tower.roof_overhang.inset_size` | [1.6, 0.9] | **PHOTO** |  |
 
-Sources: MAP 3, PHOTO 99, OWNER 2, ASSUMED 22
+Sources: MAP 3, PHOTO 100, OWNER 6, ASSUMED 33

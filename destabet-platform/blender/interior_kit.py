@@ -14,6 +14,12 @@ and the atrium voids from layout.json (cad/rough_to_layout.py: corridor.atrium_m
   INT_<floor>_Alley*       the entrance alley (layout floors[].entrance.alley, spec `entrance.alley`): black-and-white
                            checkerboard floor, white ceiling, dome lamps in two rows on small ceiling boxes, glass shop
                            fronts both sides, glass display kiosks, a BLANK wall panel and a BLANK band across its end
+  INT_<floor>_Hall*        the same, two floors high, where the plan has an opening over it (rough_spec entrance.hall_to_y_m)
+  INT_<floor>_Stair_<id>   the stairs of the plan (rough_spec `stairs:`) from this floor to the next, INT_<floor>_StairRail
+                           the railings round their openings; extras for the person view: blender/stairs.py
+  INT_<floor>_ShopColumns  columns inside the big shops and the underground (interior.shop_columns)
+UNIT_ objects get the extra `keep` (JSON [[x0, y0, x1, y1], ...], plan metres): stairs and columns in the shop, where the
+viewer must not put furniture.
 INT_ objects have kind="interior", sit under their FLR_ (they hide with the floor) and never take clicks.
 No business data, no brand text: the shop units stay the coloured UNIT_ boxes the dashboard colours by status.
 """
@@ -30,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from facade_kit import (Geo, Spec, beam, divide, dome, frame, load_spec, material, miter_normals, offset,  # noqa: E402
                         signed_area, smooth_shade)
 from front_curve import length, point_at  # noqa: E402  (facade_kit put cad/ on the path)
+from stairs import flight, guard, walk_props  # noqa: E402
 
 TAG = {"interior_kit": 1}
 
@@ -224,6 +231,295 @@ def build_alley(f, flr_ob, coll, S, st, mat, props):
     return made
 
 
+def inside_ring(pt, ring):
+    x, y, c = pt[0], pt[1], False
+    for i in range(len(ring)):
+        (x1, y1), (x2, y2) = ring[i - 1], ring[i]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / ((y2 - y1) or 1e-12) + x1:
+            c = not c
+    return c
+
+
+def build_hall(lo, hi, flr, coll, S, st, ftf, mat, props):
+    """The entrance hall where it is two floors high (owner photo 2 of 2026-12-22): lamps on long cables under the
+    upper ceiling, glass shop fronts one above the other down both sides, and across the end the edge of the upper
+    floor: a blank band with a steel-and-glass balustrade. Behind it, on both floors, the way to the stair and to the
+    glass door at the back. `lo`, `hi`: the two layout floors."""
+    A = S.sub("entrance").sub("alley")
+    kl, kh = lo["key"], hi["key"]
+    poly = [tuple(q) for q in lo["entrance"]["alley"]]
+    hall = [tuple(q) for q in next(o["polygon"] for o in hi["openings"] if o["kind"] == "hall")]
+    ax0, ax1 = min(q[0] for q in poly), max(q[0] for q in poly)
+    y_hall = max(q[1] for q in hall)
+    front = lambda x_: min(q[1] for q in poly if abs(q[0] - x_) < 0.05)
+    back = lambda x_: max(q[1] for q in poly if abs(q[0] - x_) < 0.05)
+    recess = float(S.sub("entrance")("recess", 1.5))
+    y_in = max(front(ax0), front(ax1)) + recess + 0.15
+    y_back = min(back(ax0), back(ax1)) - 0.1
+    in_alley = lambda c: ax0 - 0.02 < sum(q[0] for q in c) / len(c) < ax1 + 0.02
+    strips = lambda f: [[tuple(q) for q in c] for c in f["common"] if in_alley(c)]
+    M = S.sub("materials")
+    m_check = material("MAT_ALLEY_CHECKER", "#ffffff", 0.0, 0.1)
+    m_check.use_nodes = True
+    nt = m_check.node_tree
+    tex = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None) or nt.nodes.new("ShaderNodeTexImage")
+    tex.image = checker_texture("TEX_ALLEY_CHECKER", M("alley_black", "#101113"), M("alley_white", "#eeede9"))
+    nt.links.new(tex.outputs["Color"], nt.nodes.get("Principled BSDF").inputs["Base Color"])
+    m_box = material("MAT_LAMP_BOX", "#b4b8bb", 0.3, 0.45)
+    cols = A("lamp_colours", ["#f39a2b", "#efe2a0"]) or ["#f39a2b"]
+    m_shades = [material(f"MAT_PENDANT_DOME_{i + 1}", c, 0.0, 0.35, emission=1.2) for i, c in enumerate(cols)]
+    m_kglass = material("MAT_KIOSK_GLASS", "#d6e9ec", 0.0, 0.04, 0.22, double=True)
+    m_shelf = material("MAT_KIOSK_SHELF", "#d9d7d2", 0.0, 0.6)
+    get = bpy.data.materials.get
+    m_blank = get("MAT_SIGN_BLANK_LIGHT") or material("MAT_SIGN_BLANK_LIGHT", "#f2efe8", 0.0, 0.5, emission=0.2)
+    m_frame = get("MAT_ALU_FRAME") or material("MAT_ALU_FRAME", "#2b2f33", 0.8, 0.35)
+    m_sglass = get("MAT_SHOP_GLASS") or material("MAT_SHOP_GLASS", "#7f979b", 0.3, 0.03, 0.45)
+    tile = float(A("floor_tile", 0.9))
+    zl, zh = float(lo["elevation_m"]), float(hi["elevation_m"])
+    zc = ftf - 0.04                                             # just under the next floor's slab
+    n = 0
+
+    # -- floors: black-and-white squares below; ceilings: under the upper floor, and under the floor above that
+    g = Geo()
+    for c in strips(lo):
+        face(g, [(x, y, st + 0.04) for x, y in (c if signed_area(c) > 0 else c[::-1])], m_check)
+    ob = g.build(f"INT_{kl}_AlleyFloor", flr[kl], coll, props)
+    planar_uv(ob, 2 * tile, ((ax0 + ax1) / 2, y_in))
+    g, g2 = Geo(), Geo()
+    for c in strips(hi):
+        c = c if signed_area(c) > 0 else c[::-1]
+        face(g, [(x, y, zc) for x, y in c][::-1], mat["white"])
+        face(g2, [(x, y, zc) for x, y in c][::-1], mat["white"])
+    face(g2, [(x, y, zc) for x, y in (hall if signed_area(hall) > 0 else hall[::-1])][::-1], mat["white"])
+    g.build(f"INT_{kl}_AlleyCeiling", flr[kl], coll, props)
+    g2.build(f"INT_{kh}_HallCeiling", flr[kh], coll, props)
+    n += 3
+
+    # -- lamps: on long cables in the high part, close under the ceilings behind it
+    rows, sp = max(1, int(A("lamp_rows", 2))), float(A("lamp_spacing", 3.0))
+    keep_off = [o["polygon"] for o in lo.get("openings", []) + hi.get("openings", []) if o["kind"] == "stair"]
+    near_stair = lambda x_, y_: any(min(q[0] for q in o) - 0.4 < x_ < max(q[0] for q in o) + 0.4 and
+                                    min(q[1] for q in o) - 0.4 < y_ < max(q[1] for q in o) + 0.4 for o in keep_off)
+    n_lamp = 0
+    for k, y0, y1, drop in ((kh, y_in + 0.9, y_hall - 1.0, float(A("hall_lamp_drop", 1.9))),
+                            (kl, y_hall + 1.0, y_back - 1.0, 0.45), (kh, y_hall + 1.0, y_back - 1.0, 0.45)):
+        g = Geo()
+        for ri in range(rows):
+            x = ax0 + (ax1 - ax0) * (ri + 0.5) / rows
+            for y in divide(y0, y1, sp):
+                if y > y_hall and near_stair(x, y):
+                    continue
+                g.box((x, y), (1.0, 0.0), (0.0, -1.0), -0.16, 0.16, -0.16, 0.16, zc - 0.2, zc, m_box)
+                z_rim = zc - 0.2 - drop
+                beam(g, (x, y, zc - 0.2), (x, y, z_rim + 0.28), 0.022, mat["steel"])
+                dome(g, (x, y), 0.3, 0.3, z_rim, m_shades[n_lamp % len(m_shades)], mat["lamp"], seg=12, rings=3)
+                n_lamp += 1
+        ob = g.build(f"INT_{k}_{'HallLamps' if y1 < y_hall else 'AlleyLamps'}", flr[k], coll, props, weld=True)
+        smooth_shade(ob)
+        n += 1
+
+    # -- glass shop fronts down both sides on both floors; near the door one blank panel on a white wall
+    side_panel, pl = str(A("wall_panel", "right") or "none"), float(A("wall_panel_length", 3.6))
+    for k in (kl, kh):
+        gf, gg = Geo(), Geo()
+        for side in ("left", "right"):
+            x = ax0 + 0.05 if side == "left" else ax1 - 0.05
+            y0 = y_in if k == kl else front(ax0 if side == "left" else ax1) + 0.25
+            zt = zc
+            if k == kl and side == side_panel:
+                a_, b_ = ((x, y0), (x, y0 + pl + 0.4)) if side == "left" else ((x, y0 + pl + 0.4), (x, y0))
+                O, U, N, L = frame(a_, b_)
+                gf.box(O, U, N, 0.0, L, -0.06, 0.02, st, zt + 0.04, mat["white"])
+                gf.box(O, U, N, 0.2, L - 0.2, 0.02, 0.07, st + 1.1, st + 3.05, m_frame)
+                gf.box(O, U, N, 0.24, L - 0.24, 0.07, 0.09, st + 1.14, st + 3.01, m_blank)
+                y0 += pl + 0.4
+            a_, b_ = ((x, y0), (x, y_back)) if side == "left" else ((x, y_back), (x, y0))
+            O, U, N, L = frame(a_, b_)
+            cuts = divide(0.0, L, 1.8)
+            for i in range(len(cuts) - 1):
+                u0, u1 = cuts[i], cuts[i + 1]
+                gf.box(O, U, N, u0, u0 + 0.06, -0.05, 0.05, st, zt, m_frame)
+                for z0, z1 in ((st, st + 0.08), (st + 2.55, st + 2.61), (st + 2.95, st + 3.01)):
+                    gf.box(O, U, N, u0 + 0.06, u1, -0.04, 0.04, z0, z1, m_frame)
+                gg.quad(O, U, N, u0 + 0.06, u1, 0.0, st + 0.08, st + 2.95, m_sglass)
+            gf.box(O, U, N, L - 0.06, L, -0.05, 0.05, st, zt, m_frame)
+            gf.box(O, U, N, 0.0, L, -0.03, 0.035, st + 3.01, zt + 0.04, m_blank)          # blank sign band
+        if k == kh:                      # the edge of this floor along the high part: the line between the two fronts
+            for x, sgn in ((ax0, 1), (ax1, -1)):
+                g_y0 = front(x) + 0.05
+                gf.box((x, g_y0), (0.0, 1.0), (float(sgn), 0.0), 0.0, y_hall - g_y0, 0.0, 0.12, -0.1, st, mat["white"])
+        gf.build(f"INT_{k}_{'AlleyFronts' if k == kl else 'HallFronts'}", flr[k], coll, props)
+        gg.build(f"INT_{k}_{'AlleyGlass' if k == kl else 'HallGlass'}", flr[k], coll, props)
+        n += 2
+
+    # -- across the end of the high part: the upper floor's edge with a blank band and a balustrade
+    g, gg = Geo(), Geo()
+    O, U, N = (ax0, y_hall), (1.0, 0.0), (0.0, -1.0)
+    w = ax1 - ax0
+    g.box(O, U, N, 0.0, w, -0.12, 0.06, -0.55, st, mat["white"])
+    if A("end_sign", True):
+        g.box(O, U, N, 0.5, w - 0.5, 0.06, 0.1, -0.46, 0.12, m_blank)
+    guard(g, gg, [(ax0 + 0.05, y_hall + 0.06, st), (ax1 - 0.05, y_hall + 0.06, st)], mat["steel"], mat["rail"])
+    g.build(f"INT_{kh}_HallEdge", flr[kh], coll, props)
+    gg.build(f"INT_{kh}_HallRailGlass", flr[kh], coll, props)
+    n += 2
+
+    # -- glass display kiosks in the middle of the high part
+    g, gk = Geo(), Geo()
+    nk = max(0, int(A("kiosks", 2) or 0))
+    xm = (ax0 + ax1) / 2
+    for i in range(nk):
+        yk = y_in + 0.9 + (y_hall - y_in - 0.9) * (i + 0.5) / nk
+        O, U, N = (xm, yk - 0.7), (0.0, 1.0), (1.0, 0.0)
+        g.box(O, U, N, 0.0, 1.4, -0.3, 0.3, st, st + 0.14, m_frame)
+        g.box(O, U, N, 0.04, 1.36, -0.26, 0.26, st + 0.5, st + 0.53, m_shelf)
+        for u0, u1, n0, n1 in ((0.0, 1.4, 0.27, 0.3), (0.0, 1.4, -0.3, -0.27), (0.0, 0.03, -0.3, 0.3), (1.37, 1.4, -0.3, 0.3)):
+            g.box(O, U, N, u0, u1, n0, n1, st + 1.02, st + 1.05, mat["white"])
+        P = lambda u, n_, z: (O[0] + U[0] * u + N[0] * n_, O[1] + U[1] * u + N[1] * n_, z)
+        z0, z1 = st + 0.14, st + 1.02
+        for a_, b_ in (((0.0, 0.3), (1.4, 0.3)), ((1.4, -0.3), (0.0, -0.3)), ((1.4, 0.3), (1.4, -0.3)), ((0.0, -0.3), (0.0, 0.3))):
+            face(gk, [P(*a_, z0), P(*b_, z0), P(*b_, z1), P(*a_, z1)], m_kglass)
+        face(gk, [P(0.0, 0.3, st + 1.04), P(1.4, 0.3, st + 1.04), P(1.4, -0.3, st + 1.04), P(0.0, -0.3, st + 1.04)], m_kglass)
+    if nk:
+        g.build(f"INT_{kl}_AlleyFittings", flr[kl], coll, props)
+        gk.build(f"INT_{kl}_AlleyKioskGlass", flr[kl], coll, props)
+        n += 2
+    print(f"interior_kit: entrance hall on floors {kl} and {kh}: {w:.1f} m wide, high part {y_hall - y_in:.1f} m, {zh - zl + ftf:.1f} m high, "
+          f"{y_back - y_in:.1f} m to the back door, {n_lamp} lamps")
+    return n
+
+
+def build_stairs(layout, flr, coll, I, st, mat, props):
+    """The stairs of the plan (rough_spec `stairs:`), flight by flight, with a railing round each opening."""
+    X = I.sub("stairs")
+    rmax, rh = float(X("riser_max", 0.175)), float(X("railing_height", 1.0))
+    dark = bpy.data.materials.get("MAT_GRANITE_BLACK") or material("MAT_GRANITE_BLACK", "#16171a", 0.0, 0.16)
+    light = material("MAT_STAIR_STONE", "#a3a099", 0.0, 0.55)
+    nose_d, nose_l = material("MAT_STAIR_EDGE", "#8a8c8e", 0.6, 0.4), material("MAT_STAIR_NOSE", "#33322f", 0.0, 0.7)
+    D = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "back": (0.0, 1.0), "front": (0.0, -1.0)}
+    elev = {f["key"]: float(f["elevation_m"]) for f in layout["floors"]}
+    n = 0
+    for s in layout.get("stairs") or []:
+        own = dict(props, unit=s["unit"]) if s.get("unit") else props      # a shop's own stair is shown with that shop
+        x0, y0, x1, y1 = s["box"]
+        d = D[s["first"]]
+        along = abs(d[0]) > 0.5
+        # u: metres in the first direction from the end one starts at; v: across, from the side of the first flight
+        run, wide = (x1 - x0, y1 - y0) if along else (y1 - y0, x1 - x0)
+        ou = (x1 if d[0] < 0 else x0) if along else (y1 if d[1] < 0 else y0)
+        P = (lambda u, v: (ou + d[0] * u, y0 + v)) if along else (lambda u, v: (x0 + v, ou + d[1] * u))
+        stone, nose = (dark, nose_d) if not s.get("unit") else (light, nose_l)
+        for a, b in zip(s["floors"][:-1], s["floors"][1:]):
+            if a not in flr:
+                continue
+            rise = elev[b] - elev[a]
+            nr = max(2, math.ceil(rise / rmax - 1e-6))
+            nr += nr % 2 if s["turns"] else 0
+            r = rise / nr
+            g, gg = Geo(), Geo()
+            z3 = lambda q, z: (q[0], q[1], z)
+            if s["turns"]:
+                h, lane = nr // 2, (wide - 0.1) / 2
+                mid_w = min(max(1.0, lane - 0.2), run - (h - 1) * 0.25)
+                t = (run - mid_w) / (h - 1)
+                va, vb = (0.0, lane), (wide - lane, wide)
+                us = [i * t for i in range(h)]
+                flight(g, [P(u, va[0]) for u in us], [P(u, va[1]) for u in us], st, r, stone, nose)
+                zm = st + h * r                                         # the landing half way up
+                c = [P(us[-1], 0.0), P(run, 0.0), P(run, wide), P(us[-1], wide)]
+                for z_, up in ((zm, True), (zm - 0.2, False)):
+                    q = [z3(p, z_) for p in (c if signed_area(c) > 0 else c[::-1])]
+                    face(g, q if up else q[::-1], stone)
+                cc = c if signed_area(c) > 0 else c[::-1]
+                for p, q in zip(cc, cc[1:] + cc[:1]):
+                    face(g, [z3(p, zm - 0.2), z3(q, zm - 0.2), z3(q, zm), z3(p, zm)], stone)
+                ub = [us[-1] - i * t for i in range(h)]
+                flight(g, [P(u, vb[0]) for u in ub], [P(u, vb[1]) for u in ub], zm, r, stone, nose, z_floor=st)
+                hA = [z3(P(u, va[1] + 0.05), st + (i + 1) * r) for i, u in enumerate(us)]
+                hB = [z3(P(u, vb[0] - 0.05), zm + (i + 1) * r) for i, u in enumerate(ub)]
+                hO = [z3(P(u, 0.05), st + (i + 1) * r) for i, u in enumerate(us)]
+                hR = [z3(P(u, wide - 0.05), zm + (i + 1) * r) for i, u in enumerate(ub)]
+                guard(g, gg, [hA[0], hA[-1]], mat["steel"], mat["rail"], rh=rh - 0.1)
+                guard(g, gg, [hB[0], hB[-1]], mat["steel"], mat["rail"], rh=rh - 0.1)
+                guard(g, gg, [hO[0], hO[-1], z3(P(run - 0.05, 0.05), zm), z3(P(run - 0.05, wide - 0.05), zm), hR[0], hR[-1]],
+                      mat["steel"], mat["rail"], rh=rh - 0.1)
+                ma, mb, uo = (va[0] + va[1]) / 2, (vb[0] + vb[1]) / 2, us[-1] + mid_w / 2
+                z_a, z_b = elev[a], elev[b]
+                path = [z3(P(-0.45, ma), z_a + st), z3(P(0.0, ma), z_a + st), z3(P(us[-1], ma), z_a + zm), z3(P(uo, ma), z_a + zm),
+                        z3(P(uo, mb), z_a + zm), z3(P(us[-1], mb), z_a + zm), z3(P(0.0, mb), z_b + st), z3(P(-0.45, mb), z_b + st)]
+            else:
+                t = run / (nr - 1)
+                us = [i * t for i in range(nr)]
+                flight(g, [P(u, 0.0) for u in us], [P(u, wide) for u in us], st, r, stone, nose)
+                for v in (0.05, wide - 0.05):
+                    h_ = [z3(P(u, v), st + (i + 1) * r) for i, u in enumerate(us)]
+                    guard(g, gg, [h_[0], h_[-1]], mat["steel"], mat["rail"], rh=rh - 0.1)
+                z_a, z_b, m = elev[a], elev[b], wide / 2
+                path = [z3(P(-0.45, m), z_a + st), z3(P(0.0, m), z_a + st), z3(P(run, m), z_b + st), z3(P(run + 0.45, m), z_b + st)]
+            g.build(f"INT_{a}_Stair_{s['id']}", flr[a], coll, walk_props(props, s["id"], a, b, path, s.get("unit")))
+            gg.build(f"INT_{a}_StairGlass_{s['id']}", flr[a], coll, own)
+            n += 2
+        # railings round the opening on every floor it goes through: all round, but open where one steps on and off
+        for k in s["through"]:
+            if k not in flr:
+                continue
+            g, gg = Geo(), Geo()
+            top = k == s["floors"][-1]
+            q = lambda u, v: z3(P(u, v), st)
+            o = 0.06
+            if s["turns"]:
+                lane = (wide - 0.1) / 2
+                line = [q(0.0, -o), q(run + o, -o), q(run + o, wide + o), q(0.0, wide + o)]
+                guard(g, gg, line, mat["steel"], mat["rail"], rh=rh)
+                if top:                                     # no flight goes on from here: close that side too
+                    guard(g, gg, [q(-o, -o), q(-o, lane + 0.05)], mat["steel"], mat["rail"], rh=rh)
+            else:
+                line = [q(run, -o), q(-o, -o), q(-o, wide + o), q(run, wide + o)]
+                guard(g, gg, line, mat["steel"], mat["rail"], rh=rh)
+            g.build(f"INT_{k}_StairRail_{s['id']}", flr[k], coll, own)
+            gg.build(f"INT_{k}_StairRailGlass_{s['id']}", flr[k], coll, own)
+            n += 2
+    return n
+
+
+def shop_columns(layout, flr, coll, size, xs, ys, st, unit_h, white, props):
+    """White columns on the lines of the atrium's columns, inside the shops that go through the building and in the
+    underground. Returns {unit number: [[x0, y0, x1, y1], ...]}: what stands in each shop (stairs too)."""
+    keep, n = {}, 0
+    stairs = layout.get("stairs") or []
+    for f in layout["floors"]:
+        k = f["key"]
+        big = [u for u in f["units"] if u.get("use")]
+        if k not in flr or not (big or f["elevation_m"] < -0.01):
+            continue
+        boxes = [s["box"] for s in stairs if k in s["floors"]]
+        g, h = Geo(), size / 2
+        n_k = 0
+        for x in xs:
+            for y in ys:
+                r = [x - h, y - h, x + h, y + h]
+                if any(b[0] - 0.9 < r[2] and b[2] + 0.9 > r[0] and b[1] - 0.9 < r[3] and b[3] + 0.9 > r[1] for b in boxes):
+                    continue
+                corners = [(x + dx, y + dy) for dx in (-h - 0.5, h + 0.5) for dy in (-h - 0.5, h + 0.5)]
+                u = next((u for u in f["units"] if all(inside_ring(c, u["polygon"]) for c in corners)), None)
+                if u is None and not any(all(inside_ring(c, q) for c in corners) for q in f["common"]):
+                    continue
+                g.box((x, y), (1.0, 0.0), (0.0, -1.0), -h, h, -h, h, st, st + unit_h - 0.01, white)
+                n_k += 1
+                if u:
+                    keep.setdefault(u["number"], []).append(r)
+        if n_k:
+            g.build(f"INT_{k}_ShopColumns", flr[k], coll, props)
+            n += 1
+        else:
+            g.bm.free()
+        for u in f["units"]:
+            for s in stairs:
+                if s.get("unit") and s["unit"] in (u["number"], u.get("part_of")) and k in s["floors"]:
+                    keep.setdefault(u["number"], []).append(list(s["box"]))
+    return keep, n
+
+
 def marble_material(img, tile):
     m = bpy.data.materials.get("MAT_COMMON")
     if m is None:
@@ -238,7 +534,7 @@ def marble_material(img, tile):
     m.diffuse_color = (0.9, 0.9, 0.88, 1.0)
     n = 0
     for ob in bpy.data.objects:   # planar UVs in world metres: one texture tile = `tile` metres
-        if ob.type != "MESH" or not ob.name.startswith("COMMON_"):
+        if ob.type != "MESH" or not ob.name.startswith("COMMON_") or m.name not in [s.name for s in ob.data.materials if s]:
             continue
         me = ob.data
         uvl = me.uv_layers.get("UVMap") or me.uv_layers.new(name="UVMap")
@@ -402,10 +698,42 @@ def main():
         gu.build("SHELL_Podium_SkylightCurb", bld, coll, dict(TAG, kind="shell", clickable=False))
         n_obj += 3
 
-    # ---- the entrance alley behind the main door (owner photos 2026-12-22)
-    for f in floors:
-        if f.get("entrance") and f["key"] in flr:
+    # ---- the entrance alley behind the main door (owner photos 2026-12-22), one floor high or two
+    ent = [f for f in floors if f.get("entrance") and f["key"] in flr]
+    if len(ent) > 1 and any(o["kind"] == "hall" for o in ent[1].get("openings", [])):
+        n_obj += build_hall(ent[0], ent[1], flr, coll, S, st, ftf, mat, props)
+    else:
+        for f in ent:
             n_obj += build_alley(f, flr[f["key"]], coll, S, st, mat, props)
+
+    # ---- the stairs, and the columns inside the big shops; what the viewer must keep free in each shop
+    n_obj += build_stairs(layout, flr, coll, I, st, mat, props)
+    size = float(I("shop_columns", 0.0) or 0.0)
+    keep = {}
+    if size and voids:
+        void = voids[0]["atrium_void"]
+        xs_, ys_ = [p[0] for p in void], [p[1] for p in void]
+        rv_ = (max(ys_) - min(ys_)) / 2 if I("round_ends", True) else 0.0
+        grid = divide(min(xs_) + rv_, max(xs_) - rv_, col_sp)
+        grid = [grid[0] - (grid[1] - grid[0])] + grid + [grid[-1] + (grid[1] - grid[0])] if len(grid) > 1 else grid
+        keep, n = shop_columns(layout, flr, coll, size, grid, (min(ys_) - col_off - col_sz / 2, max(ys_) + col_off + col_sz / 2),
+                               st, float(layout["unit_height_m"]), mat["white"], props)
+        n_obj += n
+    for ob in bpy.data.objects:
+        if ob.name.startswith("UNIT_"):
+            if "keep" in ob.keys():
+                del ob["keep"]
+            r_ = keep.get(str(ob.get("unit_number")))
+            if r_:
+                ob["keep"] = json.dumps([[round(c, 2) for c in q] for q in r_], separators=(",", ":"))
+
+    # ---- the underground's corridor is a store: plain grey floor instead of marble
+    low = [f["key"] for f in floors if f["elevation_m"] < -0.01]
+    m_store = material("MAT_STORE_FLOOR", "#9a9b98", 0.0, 0.8) if low else None
+    for ob in bpy.data.objects:
+        if m_store and ob.type == "MESH" and any(ob.name.startswith(f"COMMON_{k}_") for k in low):
+            ob.data.materials.clear()
+            ob.data.materials.append(m_store)
 
     tile = float(I("floor_tile_m", 2.0))
     n_common = 0

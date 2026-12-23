@@ -94,12 +94,14 @@
   },
   "shop_floors": {
    "v": [
+    "b1",
     "ground",
     "1",
     "2",
     "3"
    ],
-   "src": "PHOTO"
+   "src": "PHOTO",
+   "note": "b1 = the underground shops, OWNER 2026-12-23"
   },
   "shop_setback": {
    "v": 2.5,
@@ -202,6 +204,11 @@
     "v": 2.4,
     "src": "ASSUMED"
    },
+   "door_every": {
+    "v": 11,
+    "src": "ASSUMED",
+    "note": "a shop front longer than this gets several doors (bank 1, fast food 3)"
+   },
    "transom": {
     "v": 2.6,
     "src": "PHOTO",
@@ -275,10 +282,21 @@
   },
   "shop_floors": {
    "v": [
-    "ground"
+    "ground",
+    "1"
    ],
+   "src": "OWNER",
+   "note": "2026-12-23: men's and women's clothing at the tip, on both lower floors"
+  },
+  "shop_doors": {
+   "v": 2,
+   "src": "ASSUMED",
+   "note": "double doors at street level, one in the middle of each of the first walls from the front"
+  },
+  "shop_sign_band": {
+   "v": 0.6,
    "src": "PHOTO",
-   "note": "shop glass at street level"
+   "note": "dark band with a blank board over the shop glass"
   },
   "sign_band_floors": {
    "v": [
@@ -709,6 +727,93 @@
     "v": true,
     "src": "PHOTO",
     "note": "a band hanging across the end of the alley where it opens into the hall: BLANK"
+   },
+   "hall_lamp_drop": {
+    "v": 1.9,
+    "src": "PHOTO",
+    "note": "where the hall is two floors high (rough_spec entrance.hall_to_y_m): the lamps hang on long cables"
+   }
+  }
+ },
+ "underground": {
+  "floor": {
+   "v": "b1",
+   "src": "OWNER"
+  },
+  "stair_every": {
+   "v": 10,
+   "src": "OWNER",
+   "note": "metres along the street, counted from the main door both ways"
+  },
+  "first_from_entrance": {
+   "v": 1.0,
+   "src": "ASSUMED",
+   "note": "from the edge of the main door's platform to the foot of the first stair; all go down towards the door"
+  },
+  "from_x_m": {
+   "v": 4.0,
+   "src": "ASSUMED",
+   "note": "left end: beside the tower's white corner column, which stands on the ground"
+  },
+  "to_x_m": {
+   "v": 64.0,
+   "src": "ASSUMED",
+   "note": "right end: past the last shop, before the tip block"
+  },
+  "walk_width": {
+   "v": 2.2,
+   "src": "ASSUMED",
+   "note": "open to the sky, from the ground-floor gallery's edge to the wall under the pavement"
+  },
+  "stair_width": {
+   "v": 1.5,
+   "src": "ASSUMED"
+  },
+  "landing_length": {
+   "v": 2.0,
+   "src": "ASSUMED",
+   "note": "the landing is also the bridge from the pavement to the ground-floor shops"
+  },
+  "tread": {
+   "v": 0.28,
+   "src": "ASSUMED"
+  },
+  "riser_max": {
+   "v": 0.175,
+   "src": "ASSUMED",
+   "note": "22 steps for one floor of 3.8 m"
+  },
+  "coping_width": {
+   "v": 0.3,
+   "src": "ASSUMED"
+  },
+  "coping_top": {
+   "v": 0.4,
+   "src": "PHOTO",
+   "note": "raised stone edge along the pavement with steel railings"
+  },
+  "pavement_z": {
+   "v": 0.25,
+   "src": "MAP",
+   "note": "height of the pavement in the surroundings model"
+  },
+  "railing_height": {
+   "v": 1.05,
+   "src": "ASSUMED"
+  },
+  "racks": {
+   "from_x_m": {
+    "v": 26,
+    "src": "ASSUMED"
+   },
+   "to_x_m": {
+    "v": 64,
+    "src": "ASSUMED"
+   },
+   "centre_y_m": {
+    "v": 18.3,
+    "src": "ASSUMED",
+    "note": "shelves down the middle of the store corridor"
    }
   }
  },
@@ -759,6 +864,23 @@
     "src": "PHOTO"
    }
   },
+  "stairs": {
+   "riser_max": {
+    "v": 0.175,
+    "src": "ASSUMED",
+    "note": "22 steps for one floor of 3.8 m"
+   },
+   "railing_height": {
+    "v": 1.0,
+    "src": "PHOTO",
+    "note": "steel handrail and glass (photo: chrome railing round the stair going down)"
+   }
+  },
+  "shop_columns": {
+   "v": 0.45,
+   "src": "ASSUMED",
+   "note": "white columns inside the big shops and the underground, in line with the atrium columns above; 0 = none"
+  },
   "pendants": {
    "v": 6,
    "src": "PHOTO",
@@ -781,79 +903,81 @@
  },
  "materials": {
   "curtain_glass": {
-   "v": "#2f8a8f",
+   "v": "#1d646b",
    "src": "PHOTO",
-   "note": "blue-green, photos 1 and 3"
+   "note": "deeper blue-green reflective glass, calibrated from 2026-12-22 photos"
   },
   "spandrel_glass": {
-   "v": "#1f5c63",
-   "src": "PHOTO"
+   "v": "#133f46",
+   "src": "PHOTO",
+   "note": "deep teal spandrel panels behind mullions"
   },
   "glazed_floor_glass": {
-   "v": "#3a9a7a",
+   "v": "#2a7f68",
    "src": "PHOTO",
-   "note": "greener glass of the podium top floor, photos 1 and 2"
+   "note": "richer translucent emerald-teal glass of the podium top floor"
   },
   "aluminium_frame": {
-   "v": "#2b2f33",
+   "v": "#25292d",
    "src": "PHOTO"
   },
   "aluminium_white": {
-   "v": "#e8eaeb",
-   "src": "PHOTO"
+   "v": "#dce0e3",
+   "src": "PHOTO",
+   "note": "soft off-white so bright sunlight does not clip highlights"
   },
   "slab_edge": {
-   "v": "#121314",
+   "v": "#1c1e21",
    "src": "PHOTO",
-   "note": "near-black gallery edges, photos 2 and 3"
+   "note": "weathered dark charcoal gallery slab bands"
   },
   "gallery_ceiling": {
-   "v": "#e6e4df",
+   "v": "#dcd9d2",
    "src": "PHOTO"
   },
   "soffit": {
-   "v": "#7f5038",
+   "v": "#7a4d36",
    "src": "PHOTO",
-   "note": "muted brown/copper overhang, photo 1 (#9a5a35 rendered too orange)"
+   "note": "muted brown/copper overhang"
   },
   "shop_fascia": {
-   "v": "#2a2d31",
+   "v": "#24272b",
    "src": "PHOTO"
   },
   "render_wall": {
-   "v": "#d4d0c8",
+   "v": "#cbc6be",
    "src": "ASSUMED",
    "note": "not used while the back mirrors the front"
   },
   "tip_frame": {
-   "v": "#eef0f1",
+   "v": "#e2e5e7",
    "src": "PHOTO",
-   "note": "white window frames and roof canopy of the tip block"
+   "note": "soft off-white window frames and roof canopy of the tip block"
   },
   "tip_spandrel": {
-   "v": "#b9bec2",
+   "v": "#9fa5aa",
    "src": "PHOTO",
-   "note": "grey bands at the floor lines of the tip block"
+   "note": "medium slate-grey bands at the floor lines of the tip block"
   },
   "tip_glass": {
-   "v": "#5f8f8c",
+   "v": "#3d6e6e",
    "src": "PHOTO",
-   "note": "grey-green windows of the tip block"
+   "note": "deeper grey-green windows of the tip block"
   },
   "cladding_grey": {
-   "v": "#c9cdd0",
+   "v": "#8f969c",
    "src": "PHOTO",
-   "note": "light grey panels of the tower's right side"
+   "note": "slate-grey ACP cladding panels of the tower side (matches photos & texture)"
   },
   "window_glass": {
-   "v": "#22333a",
+   "v": "#18272e",
    "src": "PHOTO",
    "note": "dark punched windows"
   },
   "crown_glass": {
-   "v": "#4f9e86",
+   "v": "#367d6a",
    "src": "PHOTO",
-   "note": "green ribbon glass of the tower's top floor"
+   "note": "richer green ribbon glass of the tower's top floor"
   },
   "fire_stair": {
    "v": "#2d2a28",

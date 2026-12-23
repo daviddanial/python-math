@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Icon } from '../icons';
 import { api } from '../lib/api';
 import { etb } from '../lib/format';
 import { useLoad } from '../lib/useLoad';
@@ -17,7 +18,7 @@ interface Dash {
 
 /** Admin home: the 3D building is the dashboard, with the numbers that matter around it. */
 export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: { onOpenTenants: () => void; canEdit?: boolean; editUnit?: string | null }) {
-  const { data: d, error } = useLoad(() => api<Dash>('/dashboard'), []);
+  const { data: d, error, reload } = useLoad(() => api<Dash>('/dashboard'), []);
   const s = d?.units.byStatus ?? {};
   const occupied = (s.occupied ?? 0) + (s.rent_due_soon ?? 0) + (s.rent_overdue ?? 0) + (s.contract_expired ?? 0);
   const [focus, setFocus] = useState<string | null>(null); // floor chosen in the list → the 3D shows up to that floor
@@ -43,11 +44,11 @@ export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: {
       {d && (
         <div className="kpis">
           <div className="kpi"><b>{occupied} / {d.units.total}</b><span>units rented · {d.units.total ? Math.round((occupied / d.units.total) * 100) : 0}%</span></div>
-          <div className="kpi good"><b>{s.free ?? 0}</b><span>free units (shown to future tenants)</span></div>
-          <div className={`kpi ${d.lateCounts.overdue ? 'bad' : ''}`}><b>⚑ {d.lateCounts.overdue}</b><span>late now (rent unpaid)</span></div>
-          <div className={`kpi ${d.lateCounts.repeatLate ? 'warn' : ''}`}><b>⚑ {d.lateCounts.repeatLate}</b><span>paid late 2+ times (12 months)</span></div>
-          {d.collectedThisMonth !== null && <div className="kpi"><b>{etb(d.collectedThisMonth).replace('ETB ', '')}</b><span>ETB rent collected this month</span></div>}
-          <div className="kpi"><b>{d.parking.onSite}{d.parking.capacity !== null ? ` / ${d.parking.capacity}` : ''}</b><span>cars parked · {d.parking.customers} customers · {d.parking.visitors} visitors</span></div>
+          <div className="kpi good"><b>{s.free ?? 0}</b><span>free units<i className="more"> (shown to future tenants)</i></span></div>
+          <div className={`kpi ${d.lateCounts.overdue ? 'bad' : ''}`}><b>⚑ {d.lateCounts.overdue}</b><span>late now<i className="more"> (rent unpaid)</i></span></div>
+          <div className={`kpi ${d.lateCounts.repeatLate ? 'warn' : ''}`}><b>⚑ {d.lateCounts.repeatLate}</b><span>paid late 2+ times<i className="more"> (12 months)</i></span></div>
+          {d.collectedThisMonth !== null && <div className="kpi"><b>{etb(d.collectedThisMonth).replace('ETB ', '')}</b><span>ETB rent<i className="more"> collected</i> this month</span></div>}
+          <div className="kpi"><b>{d.parking.onSite}{d.parking.capacity !== null ? ` / ${d.parking.capacity}` : ''}</b><span>cars parked<i className="more"> · {d.parking.customers} customers · {d.parking.visitors} visitors</i></span></div>
         </div>
       )}
       <div className={`dash-body${floorsOpen ? '' : ' collapsed'}`}>
@@ -65,7 +66,7 @@ export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: {
               <button key={f.floorKey} className={`floor-row ${focus === f.floorKey ? 'on' : ''}`} onClick={() => setFocus(focus === f.floorKey ? null : f.floorKey)}
                 aria-pressed={focus === f.floorKey}>
                 <b>{f.name}</b>
-                <span className="muted">{f.free ? <span className="gr">{f.free} free</span> : 'full'}{f.late ? <> · <span className="rd">{f.late} late</span></> : null} · {f.total}</span>
+                <span className="muted">{!f.total ? 'part of the shops below' : f.free ? <span className="gr">{f.free} free</span> : 'full'}{f.late ? <> · <span className="rd">{f.late} late</span></> : null}{f.total ? ` · ${f.total}` : ''}</span>
                 <span className="fbar" aria-hidden="true">
                   <i style={{ flex: f.rented, background: '#4a7bd0' }} /><i style={{ flex: f.late, background: '#d64545' }} />
                   <i style={{ flex: f.free, background: '#2e9d5b' }} /><i style={{ flex: f.maintenance, background: '#7a7a7a' }} />
@@ -87,8 +88,8 @@ export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: {
           {d && d.latePayers.length > 0 && <button className="link" onClick={onOpenTenants}>Open the full list →</button>}
           </div>
         </aside>
-        {!floorsOpen && <button type="button" className="floors-show" onClick={() => floorsManual(true)}>▤ Show floors</button>}
-        <Suspense fallback={<BarFallback />}><Building3D title="Dashboard" canEdit={canEdit} editUnit={editUnit} focusFloor={focus} onFloorChange={setFocus} /></Suspense>
+        <Suspense fallback={<BarFallback />}><Building3D title="Dashboard" canEdit={canEdit} editUnit={editUnit} focusFloor={focus} onFloorChange={setFocus} onUnits={reload}
+          tools={!floorsOpen && <button type="button" className="ico secondary floors-show" title="The list of floors, with what is free and who is late" onClick={() => floorsManual(true)}><Icon name="floors" size={16} />Show floors</button>} /></Suspense>
       </div>
     </section>
   );

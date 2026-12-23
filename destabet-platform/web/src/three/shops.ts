@@ -12,11 +12,12 @@ import { ShopFloor, type Area } from './shopFloor';
 import type { ShopKind } from './shopKinds';
 
 /**
- * The insides of the shops: a barber, a women's hair salon, a beauty shop, a nail salon, clothes for men and for women, a
- * lounge, a bank, fast food and offices. Shown for one unit at a time, the one a person stands in front of (three/rooms.ts).
+ * The insides of the shops: a barber, a women's hair salon, a beauty shop, a nail salon, clothes for men and for women (or
+ * both together), a lounge, a bank, fast food, offices and store rooms. Shown for one unit at a time, the one a person stands in front of (three/rooms.ts).
  *
  * Nothing here has fixed places: each kind says what belongs along which wall, in the middle and in the window, and Shop
  * finds the room for it in whatever outline the unit has, always leaving a way from every door (three/shopFloor.ts).
+ * A large shop gets more of everything (Shop.up); one on two floors is filled floor by floor (Space.level).
  * The things come from three/props.ts (made here) and from web/src/three/props/*.glb (ready-made ones, tools/props.mjs).
  * No names, brands or prices anywhere: signs are lit but blank, they wait for the tenant's own.
  *
@@ -114,18 +115,24 @@ class Shop {
   readonly floor: ShopFloor; readonly walls: Wall[]; readonly shows: Wall[];
   private covered: { w: Wall; a: number; b: number }[] = [];
   readonly high: number;
+  readonly area: number;            // m²
+  readonly level: number;           // 0, or 1 on the upper floor of a shop on two
   private seed: number;
 
   constructor(readonly s: Space, private ready: Map<string, Mold>) {
     const d = s.doors.find((d) => d.side === 'corridor') ?? s.doors[0], far = (x: number, z: number) => (d ? Math.hypot(x - d.x, z - d.z) : 0);
     const wall = (e: Edge): Wall => ({ e, len: e.len, back: far(e.ax, e.az) > far(e.ax - e.nz * e.len, e.az + e.nx * e.len) });
-    this.floor = new ShopFloor(s.tris, s.doors); this.walls = s.walls.map(wall); this.shows = s.shows.map(wall); this.high = s.ceil;
+    this.level = s.level; this.floor = new ShopFloor(s.tris, s.doors, s.keep); this.area = s.tris.reduce((m, [ax, az, bx, bz, cx, cz]) => m + Math.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) / 2, 0); this.walls = s.walls.map(wall); this.shows = s.shows.map(wall); this.high = s.ceil;
     this.seed = 2166136261;
     for (const k of s.seed) this.seed = Math.imul(this.seed ^ k.charCodeAt(0), 16777619);
   }
   /** Chance, but always the same for the same unit. */
   roll() { this.seed = Math.imul(this.seed ^ (this.seed >>> 15), 2246822507); this.seed ^= this.seed >>> 13; return (this.seed >>> 0) / 4294967296; }
   pick<T>(...list: T[]) { return list[Math.floor(this.roll() * list.length) % list.length]; }
+  /** How many of something: `n`, or in a large shop one for every `per` m². */
+  up(n: number, per: number) { return Math.max(n, Math.round(this.area / per)); }
+  /** Several units joined into one hall. */
+  get large() { return this.area > 160; }
   any(by: number) { return (this.roll() - 0.5) * 2 * by; }
   /** A ready-made model, or one of our own while it has not arrived. */
   model(name: string, own: Thing): Thing { return this.ready.get(name) ?? own; }
@@ -164,6 +171,7 @@ class Shop {
   /** Clothes on a rail; `at` is its middle. The same piece a few times, then the next colour. */
   rail(at: Spot, wide: number, what: Thing, dyes: P3[], { pitch = 0.085, second, run = 3, size = 1 }: { pitch?: number; second?: P3; run?: number; size?: number } = {}) {
     this.put(shape((m) => { m.use(P.CHROME).tube([[-wide / 2, 0, 0], [wide / 2, 0, 0]], 0.0125, 8); }), at);
+    if (this.large) what = P.PLAIN.get(what) ?? what;
     const from = Math.floor(this.roll() * dyes.length);
     this.line(at.to(0, -0.002, 0), wide - 0.12, pitch, (p, i) => this.put(what, p.to(this.any(0.012), 0, 0, this.any(0.09)), dyes[(from + Math.floor(i / run)) % dyes.length], second, size));
   }
@@ -193,6 +201,8 @@ class Shop {
     }
     return out;
   }
+  /** The longest stretch of a wall with `deep` metres of empty floor before it. */
+  room(w: Wall | null, deep: number) { return w ? this.runs(w, deep, 0, 99).reduce((m, [a, b]) => Math.max(m, b - a), 0) : 0; }
   /** Things side by side along a wall, as many as fit. fill: made wide enough to close the row. far: from the far end. */
   row(w: Wall | null | undefined, wide: number, deep: number, put: (at: Spot, u: number, wide: number, i: number) => void, { from = 0, to = 99, most = 99, fill = false, far = false, closes = false }: Row = {}) {
     if (!w) return 0;
@@ -226,24 +236,42 @@ class Shop {
       }
     }
   }
-  /** Things that stand free in the middle, in rows along the longest wall, with a way of at least `aisle` round them. */
-  middle(long: number, deep: number, put: (at: Spot, i: number) => void, { aisle = 0.95, most = 99, rows = 99, from = 0, to = 99 }: { aisle?: number; most?: number; rows?: number; from?: number; to?: number } = {}) {
-    const w = this.walls[0] ?? this.across(), step = 0.1, span = (u: number) => this.floor.ahead(this.at(w, u), 40).reduce<[number, number]>((p, q) => (q[1] - q[0] > p[1] - p[0] ? q : p), [0, 0]);
-    const all = Array.from({ length: Math.floor(Math.min(w.len, to) / step) }, (_, i) => span((i + 0.5) * step)), ok = (i: number) => i * step >= from && !!all[i] && all[i][1] - all[i][0] >= deep + aisle * 2;
-    let n = 0;
-    for (let i = 0; i < all.length; i++) {
-      if (!ok(i)) continue;
-      let j = i;
-      while (ok(j + 1)) j++;
-      const a = i * step, b = (j + 1) * step, k = Math.floor((b - a - aisle * 0.6) / (long + aisle));
-      for (let c = 0; c < k && n < most; c++) {
-        const u = a + ((b - a) * (c + 0.5)) / k, part = all.slice(Math.floor((u - long / 2) / step), Math.ceil((u + long / 2) / step)), z0 = Math.max(...part.map((p) => p[0])), z1 = Math.min(...part.map((p) => p[1]));
-        const r = Math.min(rows, Math.floor((z1 - z0 - aisle) / (deep + aisle) + 0.01)), gap = (z1 - z0 - r * deep) / (r + 1);
-        for (let q = 0; q < r && n < most; q++) { const at = this.at(w, u, 0, z0 + gap * (q + 1) + deep * (q + 0.5)); if (this.floor.place(at, [-long / 2, long / 2, -deep / 2, deep / 2])) put(at, n++); }
+  /** Things that stand free in the middle, in rows along the longest wall, with a way of at least `aisle` round them.
+   *  even (large halls): when there is room for more than `most`, they stand further apart, over the whole room. */
+  middle(long: number, deep: number, put: (at: Spot, i: number) => void, { aisle = 0.95, most = 99, rows = 99, from = 0, to = 99, even = this.large }: { aisle?: number; most?: number; rows?: number; from?: number; to?: number; even?: boolean } = {}) {
+    const w = this.walls[0] ?? this.across(), step = 0.1, far = this.s.box.min.distanceTo(this.s.box.max);
+    const all = Array.from({ length: Math.floor(Math.min(w.len, to) / step) }, (_, i) => this.floor.ahead(this.at(w, (i + 0.5) * step), far));
+    const spots = (aisle: number) => {
+      const out: Spot[] = [], need = deep + aisle * 2, ok = (i: number) => i * step >= from && !!all[i] && all[i].some(([a, b]) => b - a >= need);
+      for (let i = 0; i < all.length; i++) {
+        if (!ok(i)) continue;
+        let j = i;
+        while (ok(j + 1)) j++;
+        const a = i * step, b = (j + 1) * step, k = Math.floor((b - a - aisle * 0.6) / (long + aisle));
+        for (let c = 0; c < k; c++) {
+          const u = a + ((b - a) * (c + 0.5)) / k;   // here; and across the room: wherever the floor is empty over the whole length of the thing (a column or a stair may stand in the row)
+          const across = all.slice(Math.floor((u - long / 2) / step), Math.ceil((u + long / 2) / step)).reduce((p, q) => p.flatMap(([p0, p1]) => q.map(([q0, q1]): [number, number] => [Math.max(p0, q0), Math.min(p1, q1)])).filter(([z0, z1]) => z1 - z0 >= deep));
+          for (const [z0, z1] of across) {
+            const r = Math.min(even ? 99 : rows, Math.floor((z1 - z0 - aisle) / (deep + aisle) + 0.01)), gap = (z1 - z0 - r * deep) / (r + 1);
+            for (let q = 0; q < r; q++) out.push(this.at(w, u, 0, z0 + gap * (q + 1) + deep * (q + 0.5)));
+          }
+        }
+        i = j;
       }
-      i = j;
-    }
+      return out;
+    };
+    let list = spots(aisle), n = 0;
+    if (even) for (let more = 0.2; list.length > most && more < 6; more += 0.2) { const next = spots(aisle + more); if (next.length < most * 0.75) break; list = next; }
+    for (const at of list) if (n < most && this.floor.place(at, [-long / 2, long / 2, -deep / 2, deep / 2])) put(at, n++);
     return n;
+  }
+  /** Just inside the street doors, on both sides of the way in: turned to those who come in, `ahead` metres from the door. */
+  greet(ahead: number, aside: number, [w, d]: [number, number], put: (at: Spot, i: number) => void, most = 99) {
+    let n = 0;
+    for (const door of this.s.doors) if (door.side === 'front') for (const side of [-1, 1]) {
+      const at = new Spot(door.x, this.s.lo, door.z, Math.atan2(door.nx, door.nz)).to(side * aside, 0, -ahead);
+      if (n < most && this.floor.place(at, [-w / 2, w / 2, -d / 2, d / 2])) put(at, n++);
+    }
   }
   /** For a room of glass all round: a line beside it, along its longest side. */
   private across(): Wall {
@@ -255,12 +283,15 @@ class Shop {
     this.middle(1.75, 1.7, (at) => {
       this.rug(at, 2.5, 2.5, rug, edge); this.dark(at, 1.6, 1.55, 0.5);
       for (const t of [0, Math.PI]) this.put(SOFA2, at.to(0, 0, 0, t).to(0, 0, 0.42), dye, cushion);
-    }, { aisle: 1.35, most: 3, rows: 1 });
+    }, { aisle: 1.35, most: this.up(3, 48), rows: 1 });
   }
   /** Behind the shop windows, looking out. */
   windows(put: (at: Spot, i: number) => void, { pitch = 0.95, most = 99, size = 0.6 } = {}) {
     let n = 0;
-    for (const w of this.shows) this.row(w, Math.min(pitch, 0.99), size + 0.16, (at) => { if (n < most) put(at.to(0, 0, 0.12 + size / 2, Math.PI), n++); }, { most: Math.max(1, Math.floor(w.len / pitch)) });
+    for (const w of this.shows) {
+      let k = 0;   // a hall has long windows: every second place stays free
+      this.row(w, Math.min(pitch, 0.99), size + 0.16, (at) => { if (n < most && !(this.large && pitch < 1.5 && k++ % 2)) put(at.to(0, 0, 0.12 + size / 2, Math.PI), n++); }, { most: Math.max(1, Math.floor(w.len / pitch)) });
+    }
     return n;
   }
   /** Corners that nobody needs, the ones far from the door first. */
@@ -303,6 +334,14 @@ class Shop {
   slats(at: Spot, wide: number, y0: number, y1: number, of: Stuff, pitch = 0.075) {
     this.put(shape((m) => { m.use(P.COAL).box(0, y0, 0.006, wide, y1 - y0, 0.01); m.use(of); const n = Math.floor(wide / pitch); for (let k = 0; k < n; k++) m.box((k - (n - 1) / 2) * pitch, y0, 0.026, pitch * 0.55, y1 - y0, 0.032); }), at);
   }
+  /** In a hall every fifth bay is a small stage: battens, a step with a line of light, somebody wearing the clothes. */
+  stage(at: Spot, wide: number, of: Stuff, wear: (at: Spot) => void) {
+    this.slats(at, wide - 0.02, 0.14, 2.4, of);
+    this.put(shape((m) => {
+      m.use(P.WHITE).box(0, 0, 0.27, wide - 0.02, 0.14, 0.54, 0.012); m.use(P.LIGHT).box(0, 0.03, 0.538, wide - 0.1, 0.012, 0.012).box(0, 2.38, 0.075, wide - 0.1, 0.014, 0.02);
+    }), at);
+    wear(at.to(0, 0.14, 0.27));
+  }
   rug(at: Spot, w: number, d: number, hex: string, edge = hex) { this.put(shape((m) => { m.use(paint(edge, 0)).box(0, 0.01, 0, w, 0.014, d, 0.004); m.use(paint(hex, 0)).box(0, 0.012, 0, w - 0.14, 0.014, d - 0.14); }), at); }
   /** A framed picture, its middle at height y: a few plain shapes in these colours. */
   picture(at: Spot, w: number, h: number, y: number, frame: Stuff, hexes: string[], ground = '#efe9dc') {
@@ -322,9 +361,9 @@ class Shop {
   done(): Filled {
     const g = this.glass.length ? new THREE.BufferGeometry() : null;
     g?.setAttribute('position', new THREE.Float32BufferAttribute(this.glass, 3)); g?.setAttribute('normal', new THREE.Float32BufferAttribute(this.glassN, 3));
-    // a mat behind the main door
-    const d = this.s.doors.find((d) => d.side === 'corridor') ?? this.s.doors[0];
-    if (d) this.put(shape((m) => { m.use(paint('#3d3e40', 0)).box(0, 0.012, 0.52, d.half * 1.5, 0.012, 0.56, 0.003); }), new Spot(d.x, this.s.lo, d.z, Math.atan2(-d.nx, -d.nz)));
+    // a mat behind the way in: the door on the corridor, or every door on the street
+    const real = this.s.doors.filter((d) => d.side !== 'stair'), main = real.find((d) => d.side === 'corridor');
+    for (const d of main ? [main] : real) this.put(shape((m) => { m.use(paint('#3d3e40', 0)).box(0, 0.012, 0.52, d.half * 1.5, 0.012, 0.56, 0.003); }), new Spot(d.x, this.s.lo, d.z, Math.atan2(-d.nx, -d.nz)));
     const m = this.mirrors;
     return { goods: this.goods.geometry(), patches: this.patches.geometry(), panes: g, mirror: m && { wall: m.w.e, out: 0.045, at: m.at, soft: m.soft }, solid: (x, z) => this.floor.solid(x, z) };
   }
@@ -346,6 +385,74 @@ function bottles(s: Shop, at: Spot, wide: number, boards: number[], deep: number
       s.line(at.to((p - (parts - 1) / 2) * (wide / parts), y, deep), w, box ? 0.08 : 0.088, (q) => { s.put(what, q, a, b, box ? [1, 1.25, 1] : 1.12); if (box) s.put(what, q.to(0, 0, -0.07), a, b, [1, 1.25, 1]); });
     }
   }
+}
+
+/** Men's clothes: tall cabinets for the walls, a table for the middle, somebody for the window. */
+function mens(s: Shop) {
+  const wood = s.pick(P.OAK, P.WHITE, P.WALNUT), back = wood === P.WALNUT ? paint('#d9c9ae') : LIT, D = 0.56;
+  const shoes = (at: Spot, wide: number, y: number, z: number, sneaker = s.model('sneakerFar', P.shoe)) => { const run = s.pick(true, false), dye = s.pick(...LEATHERS); s.line(at.to(0, y, z), wide, 0.27, (q) => { for (const x of [-0.055, 0.055]) if (run) s.put(sneaker, q.to(x, 0, 0, 0.35), hue(s.pick('#2b5fa8', '#b3261f', '#26262a', '#5b8a3a')), WHITE_); else s.put(P.shoe, q.to(x, 0, 0, 0.35), dye, BLACK_); }); };
+  const bay = (at: Spot, wide: number, i: number) => {
+    const w = wide - 0.06;
+    s.dark(at.to(0, 0, D / 2), wide, D);
+    if (s.large && i % 5 === 4) s.stage(at, wide, wood === P.WALNUT ? P.OAK : P.WALNUT, (q) => s.dummy(i % 2, q, i % 2 ? s.pick(...SHIRTS) : s.pick(...JACKETS), s.pick(...CHINOS)));
+    else if (i % 3 === 0) {   // shirts over trousers
+      s.put(cabinet(wide, 2.4, D, [1.18], { of: wood, back }), at);
+      s.rail(at.to(0, 2.12, D / 2), w, P.shirt, SHIRTS, { second: s.pick(WHITE_, SHIRTS[1]) }); s.rail(at.to(0, 1.02, D / 2), w, P.trousers, s.pick(CHINOS, DENIM), { pitch: 0.075 });
+    } else if (i % 3 === 1) {   // folded, shoes on top
+      const y = [0.5, 0.86, 1.22, 1.58, 1.96];
+      s.put(cabinet(wide, 2.4, D - 0.14, y, { of: wood, back, base: 0.46, drawers: wood }), at);
+      for (const h of y.slice(0, 3)) s.line(at.to(0, h, 0.22), w, 0.35, (q) => (h < 0.6 ? s.pile(q, 4, P.jeans, 0.05, DENIM, DENIM[2]) : s.pile(q, 3 + Math.floor(s.roll() * 4), P.folded, 0.036, SHIRTS)));
+      for (const h of y.slice(3)) shoes(at, w - 0.06, h, 0.22);
+    } else {   // jackets, drawers below, caps above
+      s.put(cabinet(wide, 2.4, D, [2.02], { of: wood, back, base: 0.72, drawers: wood }), at);
+      s.rail(at.to(0, 1.86, D / 2), w, P.jacket, JACKETS, { pitch: 0.1, run: 2, second: s.pick(WHITE_, SHIRTS[1]) });
+      s.line(at.to(0, 2.02, D / 2 + 0.02), w, 0.24, (q) => s.put(P.cap, q.to(0, 0, 0, s.any(0.4)), s.pick(...JACKETS, ...SHIRTS), s.pick(...JACKETS)));
+      shoes(at, w - 0.06, 0.72, 0.3);
+    }
+  };
+  const table = (at: Spot, i: number) => {
+    s.rug(at, 2.3, 1.5, '#8b8172', '#5d564b');
+    if (i % 3 === 2) { s.put(P.stool, at.to(-0.4, 0, 0), hue('#5b2f1c'), undefined, 1.1); s.put(P.stool, at.to(0.4, 0, 0), hue('#5b2f1c'), undefined, 1.1); s.dark(at.to(-0.4, 0, 0), 0.3, 0.3); s.dark(at.to(0.4, 0, 0), 0.3, 0.3); return; }
+    s.put(shape((m) => { m.use(P.WHITE).box(0, 0.72, 0, 1.5, 0.05, 0.8, 0.01).box(0, 0.22, 0, 1.4, 0.03, 0.7); for (const x of [-0.7, 0.7]) m.box(x, 0, 0, 0.05, 0.72, 0.74); m.use(wood).box(0, 0.77, 0, 0.7, 0.14, 0.4, 0.01); }), at); s.dark(at, 1.4, 0.7);
+    for (const x of [-0.55, 0.55]) for (const z of [-0.19, 0.19]) s.pile(at.to(x, 0.77, z, z < 0 ? Math.PI : 0), 3 + Math.floor(s.roll() * 3), P.folded, 0.036, SHIRTS);
+    s.pile(at.to(-0.16, 0.91, 0), 3, P.folded, 0.036, SHIRTS); s.put(P.cap, at.to(0.17, 0.91, 0, 0.4), s.pick(...JACKETS), BLACK_);
+    s.line(at.to(0, 0.25, 0), 1.2, 0.4, (q) => s.pile(q, 3, P.jeans, 0.05, DENIM, DENIM[2]));
+  };
+  const show = (at: Spot, i: number) => {
+    if (i % 3 === 2) {   // a stand of shoes, as in the mall
+      s.put(shape((m) => { m.use(P.WHITE); for (const x of [-0.42, 0.42]) m.box(x, 0, 0, 0.03, 1.65, 0.34); for (const h of [0.12, 0.5, 0.88, 1.26, 1.63]) m.box(0, h, 0, 0.82, 0.024, 0.34); m.use(P.LIGHT); for (const x of [-0.4, 0.4]) m.box(x, 0.1, 0.165, 0.012, 1.5, 0.012); }), at);
+      for (const h of [0.144, 0.524, 0.904, 1.284]) shoes(at, 0.8, h, 0, s.model(s.large ? 'sneakerFar' : 'sneaker', P.shoe)); s.dark(at, 0.8, 0.3);
+    } else s.dummy(i % 2 ? 1 : 0, at, i % 2 ? s.pick(...SHIRTS) : s.pick(...JACKETS, hue('#a5774a')), s.pick(...CHINOS));
+  };
+  return { deep: D, bay, table, show };
+}
+/** The same for women's wear and accessories. */
+function womens(s: Shop) {
+  const rose = paint('#e9a9ba', 0.4), D = 0.5;
+  const bay = (at: Spot, wide: number, i: number) => {
+    const w = wide - 0.06, k = i % 4;
+    s.dark(at.to(0, 0, D / 2), wide, D);
+    if (s.large && i % 5 === 4) s.stage(at, wide, rose, (q) => s.dummy(i % 2 ? 2 : 3, q, s.pick(...PASTELS), s.pick(...PASTELS)));
+    else if (k === 0) { s.put(cabinet(wide, 2.4, D, [2.02], { back: LIT, base: 0.5, drawers: rose }), at); s.rail(at.to(0, 1.9, D / 2), w, P.robe, PASTELS, { pitch: 0.1, run: 2 }); s.line(at.to(0, 2.02, 0.24), w, 0.4, (q) => s.put(P.giftBox, q.to(0, 0, 0, s.any(0.1)), s.pick(...PASTELS), hue('#e8c891'))); }
+    else if (k === 1) { const y = [0.74, 1.12, 1.5, 1.88]; s.put(cabinet(wide, 2.4, 0.36, y, { back: LIT, base: 0.7, drawers: rose }), at); for (const h of [y[0], y[2], y[3]]) s.line(at.to(0, h, 0.2), w - 0.04, 0.36, (q) => s.put(P.bag, q.to(0, 0, 0, s.any(0.25)), s.pick(...LEATHERS, hue('#d98aa3')), undefined, 0.98));
+      s.line(at.to(0, y[1], 0.2), w - 0.04, 0.25, (q) => { const dye = s.pick(...LEATHERS, hue('#d98aa3'), hue('#b34a68')); for (const x of [-0.05, 0.05]) s.put(P.stiletto, q.to(x, 0, 0, 0.35), dye); }); }
+    else if (k === 2) { s.put(cabinet(wide, 2.4, D, [1.24], { back: LIT, base: 0.4, drawers: rose }), at); s.rail(at.to(0, 2.2, D / 2), w, P.top, PASTELS); s.rail(at.to(0, 1.1, D / 2), w, P.top, PASTELS, { size: 0.95 }); }
+    else { const y = [0.5, 0.82, 1.14, 1.46]; s.put(cabinet(wide, 2.4, 0.42, [...y, 1.74], { back: LIT, base: 0.46, drawers: rose }), at); for (const h of y) s.line(at.to(0, h, 0.22), w, 0.32, (q) => s.pile(q, 3 + Math.floor(s.roll() * 3), P.folded, 0.036, PASTELS)); s.line(at.to(0, 1.74, 0.22), w, 0.42, (q) => s.put(P.torso, q, s.pick(...PASTELS), undefined, 0.92)); }
+  };
+  const table = (at: Spot, i: number) => {
+    s.dark(at, 1.35, 0.65);
+    if (i % 2) {   // rings, necklaces and scent under glass
+      s.put(shape((m) => { m.use(P.WHITE).box(0, 0, 0, 1.4, 0.62, 0.6, 0.01); m.use(P.GOLD); for (const x of [-0.69, 0.69]) for (const z of [-0.29, 0.29]) m.box(x, 0.62, z, 0.014, 0.44, 0.014); for (const z of [-0.29, 0.29]) m.box(0, 1.05, z, 1.38, 0.012, 0.014); m.use(paint('#f3dfe0', 0)).box(0, 0.62, 0, 1.36, 0.01, 0.56); m.use(P.LIGHT).box(0, 1.035, 0.28, 1.34, 0.01, 0.012); }), at);
+      for (const z of [-0.29, 0.29]) s.pane(at.to(0, 0, z), 1.38, 0.63, 1.05); for (const x of [-0.69, 0.69]) s.pane(at.to(x, 0, 0, Math.PI / 2), 0.58, 0.63, 1.05); s.lid(at, 1.4, 0.6, 1.063);
+      for (const t of [0, Math.PI]) { s.line(at.to(0, 0.63, 0, t).to(0, 0, 0.13), 0.9, 0.24, (q) => s.put(P.jewels, q)); s.line(at.to(0, 0.63, 0, t).to(0, 0, 0.23), 1.2, 0.13, (q) => s.put(P.perfume, q, s.pick(hue('#e6a5b5'), hue('#e8d3a0'), hue('#b9c9e6')))); }
+    } else {   // small folded things in a low tray, bags in the middle
+      s.put(shape((m) => { m.use(P.WHITE).box(0, 0.66, 0, 1.4, 0.04, 0.7, 0.01); for (const x of [-1, 1]) { m.box(x * 0.69, 0.7, 0, 0.02, 0.1, 0.7); m.use(P.GOLD); for (const z of [-0.31, 0.31]) m.tube([[x * 0.64, 0, z], [x * 0.64, 0.66, z]], 0.014, 7); m.use(P.WHITE); } for (const z of [-0.34, 0.34]) m.box(0, 0.7, z, 1.4, 0.1, 0.02); m.use(rose).box(0, 0.7, 0, 0.5, 0.2, 0.3, 0.01); }), at);
+      for (const x of [-0.52, 0.52]) for (const z of [-0.17, 0.17]) for (const dx of [-0.1, 0.1]) s.pile(at.to(x + dx, 0.7, z, z < 0 ? Math.PI : 0), 3 + Math.floor(s.roll() * 2), shape((m) => { m.use(P.CLOTH).box(0, 0, 0, 0.17, 0.03, 0.26, 0.014); }), 0.03, PASTELS);
+      for (const x of [-0.13, 0.13]) s.put(P.bag, at.to(x, 0.9, 0, x * 3), s.pick(...LEATHERS), undefined, 0.8);
+    }
+  };
+  const show = (at: Spot, i: number) => s.dummy(i % 2 ? 2 : 3, at, s.pick(...PASTELS), s.pick(...PASTELS));
+  return { deep: D, bay, table, show, rose };
 }
 
 const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
@@ -449,7 +556,7 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
           for (const h of y.slice(1)) m.box(0, h - 0.02, 0, w - 0.06, 0.02, 0.52); m.use(INK).box(0, 1.28, 0, w, 0.05, 0.12, 0.006);
         }), at); s.dark(at, w, 0.6);
         for (const t of [0, Math.PI]) bottles(s, at.to(0, 0, 0, t), w - 0.12, y, 0.17);
-      }, { most: 4, rows: 2 });
+      }, { most: s.up(4, 26), rows: 2 });
       s.track(a); s.track(b);
       s.windows((at, i) => { if (i % 3 === 2) return s.plant(at); s.put(block(0.4, 0.75, 0.4, INK), at); s.put(s.pick(...P.WIGS), at.to(0, 0.77, 0, s.any(0.3)), s.pick(...HAIR), undefined, 1.1); s.dark(at, 0.36, 0.36); });
       s.corners(1, (at) => s.plant(at));
@@ -485,44 +592,13 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
     style: { wall: '#e8e3da', floor: 'tiles', a: '#e7dfd1', b: '#8d8474', size: 0.6, gloss: 0.8, round: true },
     needs: ['shoes', 'green'],
     fill(s) {
-      const { a, b, rest } = s.sides, wood = s.pick(P.OAK, P.WHITE, P.WALNUT), back = wood === P.WALNUT ? paint('#d9c9ae') : LIT, D = 0.56, sneaker = s.model('sneaker', P.shoe);
-      const shoes = (at: Spot, wide: number, y: number, z: number) => { const run = s.pick(true, false), dye = s.pick(...LEATHERS); s.line(at.to(0, y, z), wide, 0.27, (q) => { for (const x of [-0.055, 0.055]) if (run) s.put(sneaker, q.to(x, 0, 0, 0.35), hue(s.pick('#2b5fa8', '#b3261f', '#26262a', '#5b8a3a')), WHITE_); else s.put(P.shoe, q.to(x, 0, 0, 0.35), dye, BLACK_); }); };
-      const bay = (at: Spot, wide: number, i: number) => {
-        const w = wide - 0.06;
-        s.dark(at.to(0, 0, D / 2), wide, D);
-        if (i % 3 === 0) {   // shirts over trousers
-          s.put(cabinet(wide, 2.4, D, [1.18], { of: wood, back }), at);
-          s.rail(at.to(0, 2.12, D / 2), w, P.shirt, SHIRTS, { second: s.pick(WHITE_, SHIRTS[1]) }); s.rail(at.to(0, 1.02, D / 2), w, P.trousers, s.pick(CHINOS, DENIM), { pitch: 0.075 });
-        } else if (i % 3 === 1) {   // folded, shoes on top
-          const y = [0.5, 0.86, 1.22, 1.58, 1.96];
-          s.put(cabinet(wide, 2.4, D - 0.14, y, { of: wood, back, base: 0.46, drawers: wood }), at);
-          for (const h of y.slice(0, 3)) s.line(at.to(0, h, 0.22), w, 0.35, (q) => (h < 0.6 ? s.pile(q, 4, P.jeans, 0.05, DENIM, DENIM[2]) : s.pile(q, 3 + Math.floor(s.roll() * 4), P.folded, 0.036, SHIRTS)));
-          for (const h of y.slice(3)) shoes(at, w - 0.06, h, 0.22);
-        } else {   // jackets, drawers below, caps above
-          s.put(cabinet(wide, 2.4, D, [2.02], { of: wood, back, base: 0.72, drawers: wood }), at);
-          s.rail(at.to(0, 1.86, D / 2), w, P.jacket, JACKETS, { pitch: 0.1, run: 2, second: s.pick(WHITE_, SHIRTS[1]) });
-          s.line(at.to(0, 2.02, D / 2 + 0.02), w, 0.24, (q) => s.put(P.cap, q.to(0, 0, 0, s.any(0.4)), s.pick(...JACKETS, ...SHIRTS), s.pick(...JACKETS)));
-          shoes(at, w - 0.06, 0.72, 0.3);
-        }
-      };
+      const { a, b, rest } = s.sides, { deep: D, bay, table, show } = mens(s);
       s.one([b, ...rest, a], 0.95, 0.35, (at, u, w) => { s.put(shape((m) => { rim(m.use(P.BLACK), 0.4, 0.95, 1.05, 0.03); m.box(0, 0, 0.05, 0.9, 0.05, 0.1); }), at); s.mirror(w, u, 1.05, 0.4, 0.95); }, { far: true });
       s.till([...rest, b, a], { top: P.WALNUT, front: P.WHITE, wide: 1.5, far: true, extra: (at) => { s.put(shape((m) => { m.use(SIGN).box(0, 1.8, 0.012, 1.0, 0.36, 0.024, 0.006); }), at); s.pile(at.to(0.1, 1.02, 0.95), 2, P.folded, 0.036, SHIRTS); } });
       let n = Math.floor(s.roll() * 3);
       for (const w of [a, b, ...rest]) s.row(w, 1.1, D + 0.03, (at, _, wide) => bay(at, wide, n++), { fill: true });
-      s.middle(1.5, 0.8, (at, i) => {
-        s.rug(at, 2.3, 1.5, '#8b8172', '#5d564b');
-        if (i % 3 === 2) { s.put(P.stool, at.to(-0.4, 0, 0), hue('#5b2f1c'), undefined, 1.1); s.put(P.stool, at.to(0.4, 0, 0), hue('#5b2f1c'), undefined, 1.1); s.dark(at.to(-0.4, 0, 0), 0.3, 0.3); s.dark(at.to(0.4, 0, 0), 0.3, 0.3); return; }
-        s.put(shape((m) => { m.use(P.WHITE).box(0, 0.72, 0, 1.5, 0.05, 0.8, 0.01).box(0, 0.22, 0, 1.4, 0.03, 0.7); for (const x of [-0.7, 0.7]) m.box(x, 0, 0, 0.05, 0.72, 0.74); m.use(wood).box(0, 0.77, 0, 0.7, 0.14, 0.4, 0.01); }), at); s.dark(at, 1.4, 0.7);
-        for (const x of [-0.55, 0.55]) for (const z of [-0.19, 0.19]) s.pile(at.to(x, 0.77, z, z < 0 ? Math.PI : 0), 3 + Math.floor(s.roll() * 3), P.folded, 0.036, SHIRTS);
-        s.pile(at.to(-0.16, 0.91, 0), 3, P.folded, 0.036, SHIRTS); s.put(P.cap, at.to(0.17, 0.91, 0, 0.4), s.pick(...JACKETS), BLACK_);
-        s.line(at.to(0, 0.25, 0), 1.2, 0.4, (q) => s.pile(q, 3, P.jeans, 0.05, DENIM, DENIM[2]));
-      }, { most: 5, rows: 2 });
-      s.windows((at, i) => {
-        if (i % 3 === 2) {   // a stand of shoes, as in the mall
-          s.put(shape((m) => { m.use(P.WHITE); for (const x of [-0.42, 0.42]) m.box(x, 0, 0, 0.03, 1.65, 0.34); for (const h of [0.12, 0.5, 0.88, 1.26, 1.63]) m.box(0, h, 0, 0.82, 0.024, 0.34); m.use(P.LIGHT); for (const x of [-0.4, 0.4]) m.box(x, 0.1, 0.165, 0.012, 1.5, 0.012); }), at);
-          for (const h of [0.144, 0.524, 0.904, 1.284]) shoes(at, 0.8, h, 0); s.dark(at, 0.8, 0.3);
-        } else s.dummy(i % 2 ? 1 : 0, at, i % 2 ? s.pick(...SHIRTS) : s.pick(...JACKETS, hue('#a5774a')), s.pick(...CHINOS));
-      }, { size: 0.56 });
+      s.middle(1.5, 0.8, table, { most: s.up(5, 20), rows: 2 });
+      s.windows(show, { size: 0.56 });
       s.track(a, 1.25, '#e9e7e2'); s.track(b, 1.25, '#e9e7e2');
       s.corners(1, (at) => s.plant(at));
     },
@@ -533,36 +609,57 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
     style: { wall: '#f4ebe8', floor: 'tiles', a: '#ecdfd0', b: '#b39c86', size: 0.6, tilt: 45, gloss: 0.8, round: true },
     needs: ['green', 'seats'],
     fill(s) {
-      const { a, b, rest } = s.sides, rose = paint('#e9a9ba', 0.4), D = 0.5;
-      const bay = (at: Spot, wide: number, i: number) => {
-        const w = wide - 0.06, k = i % 4;
-        s.dark(at.to(0, 0, D / 2), wide, D);
-        if (k === 0) { s.put(cabinet(wide, 2.4, D, [2.02], { back: LIT, base: 0.5, drawers: rose }), at); s.rail(at.to(0, 1.9, D / 2), w, P.robe, PASTELS, { pitch: 0.1, run: 2 }); s.line(at.to(0, 2.02, 0.24), w, 0.4, (q) => s.put(P.giftBox, q.to(0, 0, 0, s.any(0.1)), s.pick(...PASTELS), hue('#e8c891'))); }
-        else if (k === 1) { const y = [0.74, 1.12, 1.5, 1.88]; s.put(cabinet(wide, 2.4, 0.36, y, { back: LIT, base: 0.7, drawers: rose }), at); for (const h of [y[0], y[2], y[3]]) s.line(at.to(0, h, 0.2), w - 0.04, 0.36, (q) => s.put(P.bag, q.to(0, 0, 0, s.any(0.25)), s.pick(...LEATHERS, hue('#d98aa3')), undefined, 0.98));
-          s.line(at.to(0, y[1], 0.2), w - 0.04, 0.25, (q) => { const dye = s.pick(...LEATHERS, hue('#d98aa3'), hue('#b34a68')); for (const x of [-0.05, 0.05]) s.put(P.stiletto, q.to(x, 0, 0, 0.35), dye); }); }
-        else if (k === 2) { s.put(cabinet(wide, 2.4, D, [1.24], { back: LIT, base: 0.4, drawers: rose }), at); s.rail(at.to(0, 2.2, D / 2), w, P.top, PASTELS); s.rail(at.to(0, 1.1, D / 2), w, P.top, PASTELS, { size: 0.95 }); }
-        else { const y = [0.5, 0.82, 1.14, 1.46]; s.put(cabinet(wide, 2.4, 0.42, [...y, 1.74], { back: LIT, base: 0.46, drawers: rose }), at); for (const h of y) s.line(at.to(0, h, 0.22), w, 0.32, (q) => s.pile(q, 3 + Math.floor(s.roll() * 3), P.folded, 0.036, PASTELS)); s.line(at.to(0, 1.74, 0.22), w, 0.42, (q) => s.put(P.torso, q, s.pick(...PASTELS), undefined, 0.92)); }
-      };
+      const { a, b, rest } = s.sides, { deep: D, bay, table, show, rose } = womens(s);
       s.till([...rest, b, a], { top: MARBLE, front: rose, ribs: 18, wide: 1.4, far: true });
       s.one([b, ...rest, a], 0.95, 0.35, (at, u, w) => { s.put(shape((m) => { m.use(P.GOLD).tube(outline(0.36, 0.92, 0.36, 1.06, 0.03), 0.016, 7); }), at); s.mirror(w, u, 1.06, 0.36, 0.92, 0.36); }, { far: true });
       let n = Math.floor(s.roll() * 4);
       for (const w of [a, b, ...rest]) s.row(w, 1.05, D + 0.03, (at, _, wide) => bay(at, wide, n++), { fill: true });
-      s.middle(1.45, 0.75, (at, i) => {
-        s.dark(at, 1.35, 0.65);
-        if (i % 2) {   // rings, necklaces and scent under glass
-          s.put(shape((m) => { m.use(P.WHITE).box(0, 0, 0, 1.4, 0.62, 0.6, 0.01); m.use(P.GOLD); for (const x of [-0.69, 0.69]) for (const z of [-0.29, 0.29]) m.box(x, 0.62, z, 0.014, 0.44, 0.014); for (const z of [-0.29, 0.29]) m.box(0, 1.05, z, 1.38, 0.012, 0.014); m.use(paint('#f3dfe0', 0)).box(0, 0.62, 0, 1.36, 0.01, 0.56); m.use(P.LIGHT).box(0, 1.035, 0.28, 1.34, 0.01, 0.012); }), at);
-          for (const z of [-0.29, 0.29]) s.pane(at.to(0, 0, z), 1.38, 0.63, 1.05); for (const x of [-0.69, 0.69]) s.pane(at.to(x, 0, 0, Math.PI / 2), 0.58, 0.63, 1.05); s.lid(at, 1.4, 0.6, 1.063);
-          for (const t of [0, Math.PI]) { s.line(at.to(0, 0.63, 0, t).to(0, 0, 0.13), 0.9, 0.24, (q) => s.put(P.jewels, q)); s.line(at.to(0, 0.63, 0, t).to(0, 0, 0.23), 1.2, 0.13, (q) => s.put(P.perfume, q, s.pick(hue('#e6a5b5'), hue('#e8d3a0'), hue('#b9c9e6')))); }
-        } else {   // small folded things in a low tray, bags in the middle
-          s.put(shape((m) => { m.use(P.WHITE).box(0, 0.66, 0, 1.4, 0.04, 0.7, 0.01); for (const x of [-1, 1]) { m.box(x * 0.69, 0.7, 0, 0.02, 0.1, 0.7); m.use(P.GOLD); for (const z of [-0.31, 0.31]) m.tube([[x * 0.64, 0, z], [x * 0.64, 0.66, z]], 0.014, 7); m.use(P.WHITE); } for (const z of [-0.34, 0.34]) m.box(0, 0.7, z, 1.4, 0.1, 0.02); m.use(rose).box(0, 0.7, 0, 0.5, 0.2, 0.3, 0.01); }), at);
-          for (const x of [-0.52, 0.52]) for (const z of [-0.17, 0.17]) for (const dx of [-0.1, 0.1]) s.pile(at.to(x + dx, 0.7, z, z < 0 ? Math.PI : 0), 3 + Math.floor(s.roll() * 2), shape((m) => { m.use(P.CLOTH).box(0, 0, 0, 0.17, 0.03, 0.26, 0.014); }), 0.03, PASTELS);
-          for (const x of [-0.13, 0.13]) s.put(P.bag, at.to(x, 0.9, 0, x * 3), s.pick(...LEATHERS), undefined, 0.8);
-        }
-      }, { most: 5, rows: 2 });
-      s.windows((at, i) => s.dummy(i % 2 ? 2 : 3, at, s.pick(...PASTELS), s.pick(...PASTELS)), { size: 0.56 });
+      s.middle(1.45, 0.75, table, { most: s.up(5, 20), rows: 2 });
+      s.windows(show, { size: 0.56 });
       s.one([...rest, b, a], 1.3, 0.95, (at) => { const seat = s.model('velvetSofa', P.armchair); s.put(seat, at.to(0, 0, 0.5), hue('#d58ea0'), undefined, seat === P.armchair ? 1 : 0.56); s.dark(at.to(0, 0, 0.5), 1.0, 0.6); });
       s.track(a, 1.2, '#f1efea'); s.track(b, 1.2, '#f1efea');
       s.corners(2, (at) => s.plant(at, 1.1));
+    },
+  },
+
+  // ----- men's and women's clothes together, a large shop: a side for each, tables between them, cabins to try things on
+  clothing: {
+    style: { wall: '#efe9e1', floor: 'tiles', a: '#e9e2d6', b: '#a89c8a', size: 0.6, gloss: 0.8, round: true },
+    needs: ['shoes', 'green', 'seats'],
+    fill(s) {
+      const { a, b, rest } = s.sides, men = mens(s), women = womens(s), D = Math.max(men.deep, women.deep), velvet = hue('#7d2233'), grey = hue('#4a4f57');
+      const hers = (w: Wall, u: number) => (b ? w !== b : u < w.len / 2) === (s.level === 0);   // upstairs the other way round
+      let left = s.up(2, 55);   // cabins: a curtain each, half of them drawn
+      for (const w of [...rest, b, a]) left -= s.row(w, 1.1, 1.25, (at, _, wide, i) => {
+        s.put(shape((m) => {
+          m.use(P.WHITE); for (const x of [-1, 1]) m.box(x * (wide / 2 - 0.02), 0, 0.61, 0.04, 2.25, 1.2); m.box(0, 2.2, 1.2, wide, 0.24, 0.06, 0.01);
+          m.use(P.CHROME).tube([[-wide / 2, 2.12, 1.15], [wide / 2, 2.12, 1.15]], 0.012, 6); m.use(P.LIGHT).box(0, 2.19, 1.0, wide * 0.6, 0.012, 0.06); m.use(P.OAK).box(0, 0.42, 0.2, wide - 0.1, 0.04, 0.36, 0.01);
+        }), at);
+        const open = s.roll() < 0.5, span = open ? 0.24 : wide - 0.1, n = open ? 15 : 33;   // drawn, or pushed to one side
+        s.put(shape((m) => { m.use(P.CLOTH).skin([0.12, 1.1, 2.11].map((y) => Array.from({ length: n }, (_, k): P3 => [-wide / 2 + 0.05 + (span * k) / (n - 1), y, 1.15 + 0.032 * Math.sin(k * 1.55)])), false); }), at, i % 2 ? grey : velvet);
+        s.dark(at.to(0, 0, 0.6), wide, 1.1, 0.3);
+      }, { far: true, most: left, closes: true });
+      const till = (dye: Stuff, wide: number) => s.till([...rest, b, a], { top: MARBLE, front: dye, ribs: 20, wide, far: true, extra: (at) => { s.put(shape((m) => { m.use(SIGN).box(0, 1.8, 0.012, 1.1, 0.36, 0.024, 0.006); }), at); s.pile(at.to(0.1, 1.02, 0.95), 2, P.folded, 0.036, SHIRTS); } });
+      till(P.OAK, 1.9);
+      s.one([b, ...rest, a], 0.95, 0.35, (at, u, w) => { s.put(shape((m) => { m.use(P.GOLD).tube(outline(0.4, 0.95, 0.05, 1.05, 0.03), 0.016, 7); }), at); s.mirror(w, u, 1.05, 0.4, 0.95); });
+      let n = Math.floor(s.roll() * 4);
+      for (const w of [a, b, ...rest]) if (w) s.row(w, 1.1, D + 0.03, (at, u, wide) => (hers(w, u) ? women : men).bay(at, wide, n++), { fill: true });
+      const podium = (at: Spot, i: number) => {   // the two of them side by side, looking out
+        s.put(shape((m) => { m.use(P.WHITE).box(0, 0, 0, 1.7, 0.11, 0.66, 0.012); m.use(P.LIGHT).box(0, 0.012, 0.322, 1.6, 0.012, 0.012); }), at); s.dark(at, 1.7, 0.62);
+        women.show(at.to(-0.45, 0.11, 0), i); men.show(at.to(0.42, 0.11, 0), i % 2);
+      };
+      s.greet(2.9, 1.75, [1.75, 0.75], podium, 2);
+      const low = (at: Spot, i: number) => {   // or a low bench with bags and shoes
+        s.put(shape((m) => { m.use(P.WHITE).box(0, 0.06, 0, 1.6, 0.4, 0.5, 0.012); m.use(P.COAL).box(0, 0, 0, 1.5, 0.06, 0.42); m.use(P.OAK).box(0, 0.46, 0, 1.64, 0.03, 0.54, 0.008); }), at); s.dark(at, 1.6, 0.48);
+        for (const [k, x] of [-0.6, -0.2].entries()) s.put(P.bag, at.to(x, 0.49, 0, s.any(0.3)), LEATHERS[(i * 2 + k) % LEATHERS.length], undefined, 1.05);
+        for (const x of [0.2, 0.5]) { const dye = s.pick(...LEATHERS); for (const dx of [-0.055, 0.055]) if (i % 2) s.put(P.shoe, at.to(x + dx, 0.49, 0, 0.3), dye, BLACK_); else s.put(P.stiletto, at.to(x + dx, 0.49, 0, 0.3), dye); }
+      };
+      let stands = s.up(4, 26);
+      for (const [k, w] of s.shows.entries()) s.row(w, 2.3, 0.86, (at, _, __, i) => { const q = at.to(0, 0, 0.45, Math.PI); if ((i + k) % 2 === 0 && stands-- > 0) podium(q, i + k); else low(q, i + k); }, { most: 5 });
+      s.middle(1.5, 0.8, (at, i) => (i % 2 ? men : women).table(at, i >> 1), { most: s.up(5, 13) });
+      s.track(a, 1.25, '#e9e7e2'); s.track(b, 1.25, '#e9e7e2');
+      s.corners(3, (at) => s.plant(at, 1.2));
+      s.hang(0.8, (at) => s.picture(at, 0.75, 0.95, 1.7, P.OAK, ['#7d2233', '#c9a25a', '#4a4f57'], '#f4eee4'), { pitch: 2.4 });
     },
   },
 
@@ -598,7 +695,7 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
           }
         }
       };
-      const how = { far: true, most: 3, fill: true, closes: true };
+      const how = { far: true, most: s.up(3, 90), fill: true, closes: true };
       const has = s.row(a, 1.25, 2.3, (at, _, wide, i) => bar(at, wide, i), how) || s.row(a, 1.25, 1.75, (at, _, wide, i) => bar(at, wide, i, false), { ...how, most: 2 }), seated = has ? [b, ...rest] : [a, b, ...rest];   // a narrow room: no stools before the bar, or no bar at all
       const talk = (at: Spot, i: number) => {   // two or three seats round a low table; `at` = the table
         s.put(P.lowTable, at); s.dark(at, 0.4, 0.4);
@@ -611,10 +708,10 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
         s.put(grand ? soft : SOFA3, at.to(0, 0, 0.55), hue(cloth), hue('#d9a25a')); s.dark(at.to(0, 0, 0.52), 2.0, 0.75, 0.5);
         talk(at.to(0, 0, 1.3), i);
         for (const x of [-0.85, 0.85]) { s.put(P.armchair, at.to(x, 0, 1.62, Math.PI + x * -0.55), hue('#c27a4a')); s.dark(at.to(x, 0, 1.62), 0.6, 0.6); }
-      }, { most: 3 });
+      }, { most: s.up(3, 55) });
       for (const w of has ? [...seated, a] : seated) s.row(w, 2.0, 1.28, (at, _, __, i) => {   // and where it is narrow
         s.slats(at, 1.9, 1.06, s.high - 0.3, P.WALNUT); s.put(SOFA2, at.to(0, 0, 0.47), hue(i % 2 ? cloth : '#a8583a'), hue('#d9a25a')); s.dark(at.to(0, 0, 0.47), 1.6, 0.7, 0.5); talk(at.to(0, 0, 1.06), i);
-      }, { most: 3 });
+      }, { most: s.up(3, 55) });
       s.one([...rest, b, a], 1.5, 1.35, (at) => {   // coffee as it is served at home: grass on the floor, the pot, small cups
         s.rug(at.to(0, 0, 0.68), 1.45, 1.25, '#5f7d3a', '#4d6a2e'); s.put(P.jebena, at.to(0, 0, 0.72)); s.dark(at.to(0, 0, 0.72), 0.6, 0.4);
         for (const [x, z] of [[-0.55, 0.45], [0.55, 0.45]]) s.put(P.stool, at.to(x, 0, z), hue('#7a4a2a'), undefined, [0.9, 0.6, 0.9]);
@@ -622,7 +719,7 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
       s.middle(2.0, 2.0, (at, i) => {
         talk(at, i);
         for (let k = 0; k < 3; k++) { const t = (k / 3) * Math.PI * 2 + 0.4; const q = at.to(Math.sin(t) * 0.78, 0, Math.cos(t) * 0.78, t + Math.PI); s.put(i % 2 ? lounge : P.armchair, q, hue(i % 2 ? '#b5522e' : cloth), undefined, i % 2 && lounge !== P.armchair ? 0.9 : 1); s.dark(q, 0.55, 0.55); }
-      }, { aisle: 0.9, most: 6 });
+      }, { aisle: 0.9, most: s.up(6, 17) });
       s.windows((at, i) => { if (i % 2) return s.plant(at); s.put(lounge, at.to(0, 0, -0.05, Math.PI), hue('#b5522e'), undefined, lounge === P.armchair ? 1 : 0.92); s.dark(at, 0.7, 0.5); }, { size: 0.62 });
       s.corners(3, (at) => s.plant(at, 1.3));
       s.hang(0.8, (at, i) => {
@@ -632,12 +729,13 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
     },
   },
 
-  // ----- bank: tellers behind glass, a line to wait in, a desk to talk at, a cash machine by the door
+  // ----- bank: tellers behind glass, a line to wait in, desks to talk at, a cash machine by the door; its offices upstairs
   bank: {
     style: { wall: '#eceae5', floor: 'tiles', a: '#d9d8d3', b: '#a8a69f', size: 0.9, gloss: 0.9 },
     needs: ['green'],
     fill(s) {
-      const { a, b, rest } = s.sides, dye = s.pick('#12525c', '#1d4f86', '#6b2036'), main = paint(dye, 0.36);
+      if (s.level) return KINDS.office.fill(s);
+      const { a, b, rest } = s.sides, dye = s.pick('#12525c', '#1d4f86', '#6b2036'), main = paint(dye, 0.36), hall = s.area > 150;
       s.row(a, 1.45, 1.75, (at, _, wide, i) => {
         s.put(shape((m) => {
           m.use(main).box(0, 0, 0.02, wide, 2.45, 0.03); if (i % 2 === 0) m.use(SIGN).box(0, 1.55, 0.04, wide * 0.62, 0.34, 0.02, 0.006);
@@ -648,37 +746,53 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
         s.put(counter(wide, 0.62, 1.05, { top: P.STONE, front: P.WHITE, accent: main }), at.to(0, 0, 1.42)); s.dark(at.to(0, 0, 1.42), wide, 0.55);
         s.pane(at.to(0, 0, 1.5), wide - 0.04, 1.22, 2.29); s.put(P.screen, at.to(-0.32, 1.05, 1.24, Math.PI)); s.put(P.officeChair, at.to(0, 0, 0.82, s.any(0.6)), hue('#2c3138')); s.dark(at.to(0, 0, 0.82), 0.5, 0.5);
         s.put(shape((m) => { m.use(P.STEEL).box(0.1, 1.05, 1.5, 0.34, 0.012, 0.24, 0.004); m.use(P.COAL).box(0.5, 1.05, 1.58, 0.09, 0.05, 0.13, 0.01); }), at);
-      }, { far: true, most: 5, closes: true, fill: true });
-      s.one([...rest, b, a], 0.85, 0.72, (at) => { s.put(P.cashMachine, at.to(0, 0, 0.32), hue(dye)); s.dark(at.to(0, 0, 0.32), 0.7, 0.58); });
+      }, { far: true, most: s.up(5, 45), closes: true, fill: true });
+      let machines = s.up(1, 110);
+      for (const w of [...rest, b, a]) machines -= s.row(w, 0.85, 0.72, (at) => { s.put(P.cashMachine, at.to(0, 0, 0.32), hue(dye)); s.dark(at.to(0, 0, 0.32), 0.7, 0.58); }, { most: machines });
       const talk = shape((m) => { m.use(P.OAK).box(0, 0.7, 0, 1.5, 0.04, 0.75, 0.01); m.use(main).box(0, 0.08, 0.33, 1.4, 0.62, 0.03); m.use(P.WHITE).box(-0.6, 0, -0.05, 0.4, 0.7, 0.6).box(0.7, 0, 0, 0.04, 0.7, 0.7); });
-      s.row(b ?? rest[0], 1.75, 2.15, (at) => {
+      const advice = (at: Spot) => {
         s.put(P.officeChair, at.to(0, 0, 0.45), hue('#2c3138')); s.put(talk, at.to(0, 0, 1.05)); s.dark(at.to(0, 0, 1.05), 1.4, 0.65); s.put(P.screen, at.to(0.4, 0.74, 1.0, Math.PI - 0.4)); s.flowers(at.to(-0.55, 0.74, 1.1));
         for (const x of [-0.4, 0.4]) { s.put(P.chair, at.to(x, 0, 1.78, Math.PI + s.any(0.2)), hue(dye)); s.dark(at.to(x, 0, 1.78), 0.4, 0.4); }
-      }, { far: true, most: 2 });
+      };
+      s.row(b ?? rest[0], 1.75, 2.15, advice, { far: true, most: s.up(2, 80) });
+      if (hall) {   // a large hall: somebody to ask by the door, places to wait back to back, desks with a screen on both sides
+        s.greet(4.4, 2.1, [2.0, 1.5], (at) => {
+          s.put(counter(1.7, 0.6, 1.08, { top: P.STONE, front: main, ribs: 22 }), at.to(0, 0, 0.35)); s.dark(at.to(0, 0, 0.35), 1.7, 0.5); s.put(P.screen, at.to(-0.4, 1.08, 0.25, Math.PI)); s.flowers(at.to(0.6, 1.08, 0.35)); s.put(P.officeChair, at.to(0, 0, -0.35, s.any(0.5)), hue('#2c3138')); s.dark(at.to(0, 0, -0.35), 0.5, 0.5);
+        }, 1);
+        const screens = shape((m) => { for (const x of [-1.02, 1.02]) { m.use(P.STEEL).box(x, 0, -0.1, 0.03, 1.5, 0.03).box(x, 0, 1.75, 0.03, 1.5, 0.03).box(x, 1.47, 0.82, 0.03, 0.03, 1.85); m.use(main).box(x, 0, 0.82, 0.02, 0.7, 1.82); } });
+        s.middle(2.2, 2.3, (at, i) => {
+          if (i % 3) { const q = at.to(0, 0, -1.1); s.put(screens, q); for (const x of [-1.02, 1.02]) s.pane(q.to(x, 0, 0.82, Math.PI / 2), 1.8, 0.7, 1.47); return advice(q); }
+          for (const t of [0, Math.PI]) { const q = at.to(0, 0, 0, t); s.put(P.seats, q.to(0, 0, 0.34), hue(dye)); s.dark(q.to(0, 0, 0.34), 2.0, 0.42); }
+          for (const x of [-0.75, 0.75]) s.plant(at.to(x, 0, 0), 0.8);
+        }, { aisle: 1.25, most: s.up(0, 26) });
+      }
       for (const w of [b, ...rest]) s.row(w, 2.3, 0.8, (at) => { s.put(P.seats, at.to(0, 0, 0.38), hue(dye)); s.dark(at.to(0, 0, 0.38), 2.1, 0.45); s.put(shape((m) => { m.use(P.COAL).box(0, 1.55, 0.02, 1.02, 0.6, 0.04, 0.01); m.use(P.SCREEN).box(0, 1.58, 0.042, 0.96, 0.54, 0.004); }), at); }, { most: 2 });
       s.middle(1.9, 1.0, (at) => {   // where one waits in line
         const x = [-0.85, 0, 0.85];
         for (const z of [-0.42, 0.42]) { for (const p of x) { s.put(P.post, at.to(p, 0, z)); s.dark(at.to(p, 0, z), 0.24, 0.24, 0.35); } s.put(shape((m) => { m.use(paint(dye, 0.1)); for (const p of [-0.425, 0.425]) m.box(p, 0.88, 0, 0.8, 0.05, 0.004); }), at.to(0, 0, z)); }
-      }, { most: 1, aisle: 1.0 });
+      }, { most: s.up(1, 170), aisle: 1.0 });
       s.windows((at) => s.plant(at, 1.1), { most: 3 });
       s.corners(3, (at) => s.plant(at, 1.3));
       s.hang(0.8, (at, i) => (i % 2 ? s.picture(at, 0.7, 0.95, 1.65, P.STEEL, [dye, '#c9b37e', '#8fa3ad'], '#f4f2ec') : s.put(shape((m) => { rim(m.use(main), 0.36, 0.5, 1.65, 0.03, 0.04); m.use(SIGN).box(0, 1.15, 0.012, 0.72, 1.0, 0.016); }), at)), { pitch: 1.8 });
     },
   },
 
-  // ----- fast food: the kitchen behind its counter, boards with pictures only, tables with something on them
+  // ----- fast food: the kitchen behind its counter, boards with pictures only, tables with something on them; a large one has
+  //       screens to order at by its doors, benches face to face and a corner for the children, and only tables upstairs
   fastfood: {
     style: { wall: '#f3e6cf', low: '#a8281f', floor: 'checks', a: '#f1ead9', b: '#c8a98a', size: 0.4, gloss: 0.6, round: true },
     needs: ['food', 'green'],
     fill(s) {
-      const { a, b, rest } = s.sides, dish = (name: string) => s.model(name, P.meal), ready = dish('burger') !== P.meal, red = hue('#b3261f'), amber = hue('#e59a2f');
+      const { a: long, b: other, rest } = s.sides, large = s.area > 160, dish = (name: string) => s.model(name, P.meal), ready = dish('burger') !== P.meal, red = hue('#b3261f'), amber = hue('#e59a2f');
+      const [a, b] = large && s.room(other, 2) > s.room(long, 2) + 0.5 ? [other, long] : [long, other];   // the kitchen where it fits in one piece
+      const near = (at: Spot) => s.s.doors.some((d) => Math.hypot(d.x - at.x, d.z - at.z) < 13);
       const meal = (at: Spot) => {
         if (!ready) return s.put(P.meal, at, red, red);
         const what = s.pick('burger', 'doubleBurger', 'hotdog', 'sandwich', 'sub', 'pizza', 'burger');
         s.put(P.tray, at, s.pick(red, BLACK_)); s.put(dish(what), at.to(-0.09, 0.014, what === 'pizza' ? 0 : 0.04, s.any(0.6)), undefined, undefined, what === 'pizza' ? 0.85 : 1.1); if (what !== 'pizza') s.put(dish('fries'), at.to(0.06, 0.014, -0.04, s.any(0.5)), undefined, undefined, 0.85);
         s.put(dish(s.pick('paperCup', 'paperCup', 'can', 'soda')), at.to(0.15, 0.012, 0.05), s.pick(red, amber));
       };
-      s.row(a, 1.3, 2.0, (at, _, wide, i) => {
+      if (!s.level) s.row(a, 1.3, 2.0, (at, _, wide, i) => {
         s.put(shape((m) => {   // the kitchen: steel, a hood, the fryer or the grill
           m.use(P.STEEL).box(0, 0.08, 0.36, wide - 0.01, 0.82, 0.68, 0.006); m.use(P.COAL).box(0, 0, 0.34, wide - 0.08, 0.08, 0.6);
           if (i % 2) { m.use(P.COAL).box(0, 0.9, 0.38, wide * 0.7, 0.03, 0.5, 0.006); m.use(P.STEEL); for (let k = 0; k < 9; k++) m.box((k - 4) * wide * 0.075, 0.93, 0.38, 0.018, 0.012, 0.46); }
@@ -696,17 +810,34 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
           s.pane(front.to(0, 0, 0.215), 0.93, 1.03, 1.4); for (const x of [-0.465, 0.465]) s.pane(front.to(x, 0, 0, Math.PI / 2), 0.42, 1.03, 1.4);
           for (const [z, what] of [[0.1, i % 4 === 1 ? 'burger' : 'sub'], [-0.09, i % 4 === 1 ? 'donut' : 'pie']] as const) s.line(front.to(0, 1.03, z), 0.84, 0.16, (q) => (ready ? s.put(dish(what), q.to(0, 0, 0, s.roll() * 3)) : undefined));
         }
-      }, { far: true, most: 4, closes: true, fill: true });
+      }, { far: true, most: s.up(4, 85), closes: true, fill: true });
       const seat = (at: Spot, turn: number) => { s.put(P.chair, at.to(0, 0, 0, turn + s.any(0.12)), s.pick(red, red, amber)); s.dark(at, 0.38, 0.38, 0.3); };
-      const board = (at: Spot) => { s.put(P.table, at, WHITE_); s.dark(at, 0.4, 0.4); if (s.roll() < 0.75) { meal(at.to(-0.12, 0.756, 0.13, 0)); if (s.roll() < 0.6) meal(at.to(0.12, 0.756, -0.16, Math.PI)); } s.put(s.model('ketchup', P.BOTTLES[2]), at.to(0.27, 0.756, 0.05), red, red); s.put(s.model('mustard', P.BOTTLES[2]), at.to(0.27, 0.756, 0.12), amber, amber); };
+      const board = (at: Spot) => { s.put(P.table, at, WHITE_); s.dark(at, 0.4, 0.4); if (s.roll() < (near(at) ? 0.75 : 0.2)) { meal(at.to(-0.12, 0.756, 0.13, 0)); if (s.roll() < 0.6) meal(at.to(0.12, 0.756, -0.16, Math.PI)); } s.put(s.model('ketchup', P.BOTTLES[2]), at.to(0.27, 0.756, 0.05), red, red); s.put(s.model('mustard', P.BOTTLES[2]), at.to(0.27, 0.756, 0.12), amber, amber); };
       const framed = (at: Spot, i: number, y = 1.72) => {
         const what = ['burger', 'sundae', 'hotdog', 'fries', 'iceCream', 'cupcake', 'frappe'][i % 7], big = [4.6, 2.4, 2.25, 3, 2.5, 4.4, 2.6][i % 7];
         s.put(shape((m) => { rim(m.use(P.BLACK), 0.3, 0.38, y, 0.022, 0.034); m.use(paint(['#e59a2f', '#f3d9cf', '#22342f', '#b3261f', '#cfe0ea', '#dfe6e2', '#f1ead9'][i % 7], 0.1)).box(0, y - 0.38, 0.01, 0.6, 0.76, 0.012); }), at);
         if (ready) s.put(dish(what), at.to(0, y - 0.23, 0.02), red, undefined, [big, big, 0.14]);
       };
+      if (large) {
+        const box = (at: Spot, i: number) => {   // two benches face to face, the table between them
+          for (const t of [-1, 1]) s.put(P.bench, at.to(t * 0.84, 0, 0, (-t * Math.PI) / 2), i % 3 === 2 ? amber : red);
+          const top = at.to(0, 0, 0, Math.PI / 2); s.put(P.longTable, top, WHITE_); s.dark(at, 2.1, 1.05, 0.45); s.put(P.pendant, at.to(0, s.high, 0), i % 3 === 2 ? red : amber);
+          if (s.roll() < (near(at) ? 0.7 : 0.2)) { meal(top.to(-0.27, 0.756, 0.16)); if (s.roll() < 0.6) meal(top.to(0.27, 0.756, -0.16, Math.PI)); }
+        };
+        if (!s.level) s.greet(4.6, 1.5, [0.7, 0.6], (at, i) => {
+          s.put(P.kiosk, at, i % 4 < 2 ? red : BLACK_); s.dark(at, 0.5, 0.36);
+          if (ready) for (let k = 0; k < 6; k++) s.put(dish(['burger', 'fries', 'hotdog', 'sundae', 'doubleBurger', 'paperCup'][(k + i) % 6]), at.to((k % 2 ? 1 : -1) * 0.13, 0.92 + Math.floor(k / 2) * 0.31, 0.056), amber, undefined, ((n) => [n, n, 0.1] as P3)([2.0, 1.6, 1.25, 1.35, 1.7, 1.5][(k + i) % 6]));
+        }, 6);
+        if (s.level || s.area > 300) s.one([...rest, b, a], 4.2, 2.6, (at) => {
+          s.put(shape((m) => { m.use(paint('#3f8f6d', 0.05)).box(0, 0.01, 1.3, 4.1, 0.03, 2.5, 0.01); m.use(paint('#e9b13a', 0.05)).box(-1.5, 0.012, 1.3, 1.0, 0.032, 2.4); m.use(P.WHITE); for (const x of [-2.04, 2.04]) m.box(x, 0, 1.3, 0.05, 0.62, 2.5, 0.012); }), at); s.put(P.slide, at.to(0.15, 0.03, 0.8)); s.dark(at.to(-0.5, 0.03, 0.8), 0.9, 0.9);
+          for (let k = 0; k < 6; k++) s.put(block(0.32, 0.32, 0.32, P.LACQUER, 0.03), at.to(-0.2 + (k % 3) * 0.42, 0.04 + (k > 3 ? 0.32 : 0), 2.1 - (k > 2 ? 0.05 : 0), s.any(0.4)), hue(['#2f6fb0', '#e9b13a', '#c2352b', '#3f8f6d', '#e9b13a', '#2f6fb0'][k]));
+        }, { far: true });
+        for (const w of [b, s.level ? a : null, ...rest]) s.row(w, 2.32, 1.24, (at, _, __, i) => box(at.to(0, 0, 0.62), i), { most: 6 });
+        s.middle(2.32, 1.24, box, { aisle: 1.05, most: s.up(0, 48), rows: 2 });
+      }
       s.row(b, 1.72, 0.84, (at, _, __, i) => { board(at.to(0, 0, 0.42)); seat(at.to(-0.57, 0, 0.42), Math.PI / 2); seat(at.to(0.57, 0, 0.42), -Math.PI / 2); s.put(P.pendant, at.to(0, s.high, 0.42), red); framed(at, i); }, { most: 7 });
-      s.middle(1.75, 0.78, (at) => { board(at); seat(at.to(-0.57, 0, 0), Math.PI / 2); seat(at.to(0.57, 0, 0), -Math.PI / 2); }, { aisle: 0.92, most: 14 });
-      for (const w of [...s.shows, ...rest]) s.row(w, 0.66, 0.86, (at, _, wide) => {   // a narrow board along the glass, with stools
+      s.middle(1.75, 0.78, (at) => { board(at); seat(at.to(-0.57, 0, 0), Math.PI / 2); seat(at.to(0.57, 0, 0), -Math.PI / 2); }, { aisle: 0.92, most: s.up(14, 15) });
+      for (const w of [...s.shows, ...rest]) s.row(w, large ? 0.98 : 0.66, 0.86, (at, _, wide) => {   // a narrow board along the glass, with stools
         s.put(shape((m) => { m.use(P.OAK).box(0, 1.02, 0.2, wide, 0.045, 0.36, 0.008); m.use(P.COAL).box(-wide / 2 + 0.03, 0, 0.2, 0.04, 1.02, 0.04); }), at); s.put(P.barStool, at.to(0, 0, 0.62, s.any(0.3)), red); s.dark(at.to(0, 0, 0.62), 0.34, 0.34);
         if (s.roll() < 0.4) s.put(dish('paperCup'), at.to(0.1, 1.065, 0.2), amber);
       }, { most: 5, fill: true });
@@ -727,7 +858,7 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
         s.dark(at.to(0, 0, 0.2), wide, 0.36);
         if (i % 3 === 2) { s.put(cabinet(wide, 1.1, 0.4, [0.42, 0.74], { of: top, lit: false }), at); s.flowers(at.to(-0.2, 1.1, 0.2)); for (const h of [0.42, 0.74]) s.line(at.to(0, h, 0.2), wide - 0.1, 0.09, (q) => s.put(block(0.07, 0.26, 0.22, paint(s.pick('#3a4b66', '#8c2f2a', '#26262a', '#c9b792', '#2f5d56'), 0.15), 0), q)); }
         else s.put(cabinet(wide, 1.1, 0.42, [], { of: P.WHITE, base: 1.04, drawers: P.WHITE, lit: false }), at);
-      }, { most: 6, fill: true });
+      }, { most: s.up(6, 40), fill: true });
       s.middle(1.6, 2.5, (at, i) => {
         if (i === 2) {   // the table to meet at
           s.put(desk(2.2, 1.0, 0.74, top), at, undefined, undefined, [0.72, 1, 1]); s.dark(at, 1.5, 0.9);
@@ -739,11 +870,54 @@ const KINDS: Record<Exclude<ShopKind, 'empty'>, Kind> = {
           s.put(shape((m) => { m.use(P.WHITE).box(-0.52, 0.08, 0.4, 0.38, 0.52, 0.5, 0.01); m.use(P.PAPER).box(0.45, 0.74, 0.42, 0.21, 0.012, 0.3); }), q);
         }
         s.put(block(1.44, 0.36, 0.02, paint('#8f9aa5', 0)), at.to(0, 0.74, 0));
-      }, { aisle: 0.95, most: 8 });
+      }, { aisle: 0.95, most: s.up(8, 20) });
       s.row(a, 1.5, 1.3, (at) => { s.put(work, at.to(0, 0, 0.4)); s.dark(at.to(0, 0, 0.4), 1.4, 0.6); s.put(P.screen, at.to(0, 0.74, 0.22)); sit(at.to(0, 0, 0.98), Math.PI); s.put(shape((m) => { m.use(top).box(0, 1.5, 0.12, 1.3, 0.03, 0.24); }), at); s.line(at.to(0, 1.53, 0.12), 1.0, 0.09, (q) => s.put(block(0.07, 0.26, 0.2, paint(s.pick('#3a4b66', '#8c2f2a', '#26262a', '#c9b792', '#2f5d56'), 0.15), 0), q)); }, { most: 6 });
       s.windows((at) => s.plant(at, 1.1), { most: 3, pitch: 2 });
       s.corners(3, (at) => s.plant(at, 1.4));
       s.hang(0.9, (at) => s.picture(at, 0.85, 0.6, 1.6, P.STEEL, ['#3a4b66', '#c9b37e', '#8fa3ad'], '#f4f2ec'), { pitch: 1.9 });
+    },
+  },
+
+  // ----- a store room: steel racks full of cartons, what came last still on its pallet
+  store: {
+    style: { wall: '#dedcd6', floor: 'tiles', a: '#b7b5af', b: '#92908a', size: 1.5, gloss: 0.1 },
+    needs: [],
+    fill(s) {
+      const { a, b, rest } = s.sides, post = paint(s.pick('#2f5d8a', '#6f7a80', '#b8572a'), 0.35), brown = P.dye('#b98d5c', '#c39c6d', '#a97e50', '#cfb088', '#d9d4ca'), tape = hue('#e0cfa8'), plastic = P.dye('#2f5d8a', '#b3261f', '#3f7f5a', '#4a4f57'), cloth = P.dye('#e3ddcf', '#d5c9b0', '#ece9e2');
+      const boards = [0.14, 0.74, 1.34, 1.94];
+      /** What stands on a board, side by side, not higher than `room`. */
+      const load = (at: Spot, wide: number, deep: number, room: number) => {
+        const kind = s.roll();
+        if (kind < 0.16) return s.line(at, wide, 0.6, (q) => { const dye = s.pick(...plastic); s.put(P.crate, q, dye); if (s.roll() < 0.4 && room > 0.62) s.put(P.crate, q.to(0, 0.29, 0), dye); });
+        if (kind < 0.26) return s.line(at, wide, 0.82, (q) => { const dye = s.pick(...cloth); for (let k = 0, n = 1 + Math.floor(s.roll() * 3); k < n; k++) s.put(P.sack, q.to(0, k * 0.15, 0, s.any(0.05)), dye, WHITE_); });
+        for (let x = -wide / 2 + 0.02; x < wide / 2 - 0.2;) {
+          const w = Math.min(0.28 + s.roll() * 0.34, wide / 2 - x), h = Math.min(room - 0.04, 0.2 + s.roll() * 0.28), d = deep * (0.7 + s.roll() * 0.26);
+          if (s.roll() < 0.9) {
+            const dye = s.pick(...brown), q = at.to(x + w / 2, 0, s.any(0.02), s.any(0.06));
+            s.put(P.carton, q, dye, tape, [w - 0.02, h, d]);
+            if (h * 2 < room && s.roll() < 0.7) s.put(P.carton, q.to(0, h, 0, s.any(0.1)), dye, tape, [w - 0.02, h, d]);
+          }
+          x += w + 0.015;
+        }
+      };
+      const rack = (at: Spot, wide: number, deep: number) => {   // its back at z = 0
+        s.put(shape((m) => {
+          m.use(post); for (const x of [-1, 1]) for (const z of [0.03, deep - 0.03]) m.box(x * (wide / 2 - 0.022), 0, z, 0.04, 2.3, 0.04);
+          for (const y of boards) { m.use(P.STEEL).box(0, y - 0.03, deep / 2, wide - 0.05, 0.03, deep - 0.03); m.use(post).box(0, y - 0.07, deep - 0.02, wide - 0.05, 0.075, 0.02); }
+        }), at);
+        s.dark(at.to(0, 0, deep / 2), wide, deep, 0.5);
+        for (const y of boards) load(at.to(0, y, deep / 2), wide - 0.12, deep - 0.06, y > 1.9 ? 0.75 : 0.52);
+      };
+      if (s.area > 17) s.one([...rest, b, a], 1.35, 1.1, (at) => {   // what came last
+        s.put(P.pallet, at.to(0, 0, 0.55)); s.dark(at.to(0, 0, 0.55), 1.0, 0.8);
+        const dye = s.pick(...brown), high = 0.32, n = 3 + Math.floor(s.roll() * 2);
+        for (let y = 0; y < n; y++) for (const x of [-0.25, 0.25]) for (const z of [-0.2, 0.2]) if (y < n - 1 || s.roll() < 0.6) s.put(P.carton, at.to(x, 0.122 + y * high, 0.55 + z, s.any(0.02)), dye, tape, [0.485, high, 0.385]);
+      });
+      if (s.area > 14) s.one([b, a, ...rest], 0.62, 0.62, (at) => { s.put(P.handTruck, at.to(0, 0, 0.3), s.pick(...plastic)); s.dark(at.to(0, 0, 0.32), 0.45, 0.3); });
+      for (const w of [a, b, ...rest]) s.row(w, 1.5, 0.63, (at, _, wide) => rack(at, wide, 0.6), { fill: true });
+      s.middle(1.8, 1.2, (at) => { for (const t of [0, Math.PI]) rack(at.to(0, 0, 0, t), 1.8, 0.58); }, { aisle: 1.15, most: 14 });
+      if (s.area > 20) s.one([...rest, b, a], 0.6, 0.85, (at) => { s.put(P.ladder, at.to(0, 0, 0.42), hue('#e9b13a')); s.dark(at.to(0, 0, 0.42), 0.4, 0.7); });
+      s.corners(s.area > 20 ? 2 : 1, (at) => { const dye = s.pick(...cloth); for (let k = 0; k < 4; k++) s.put(P.sack, at.to(0, k * 0.15, 0, k * 1.5), dye, WHITE_, 0.68); s.dark(at, 0.4, 0.4); });
     },
   },
 };

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
-import { Pass, addPatch, canAddUp, isTouch } from './gpu';
+import { Pace, Pass, addPatch, canAddUp, isSoftware, isTouch } from './gpu';
+import type { SunState } from './sun';
 
 /**
  * The light of the 3D view.
@@ -86,67 +87,6 @@ const MODES: Record<LightMode, { from: [number, number, number]; sun: string; po
   flat: { from: [-0.5, 0.92, 0.72], sun: '#ffffff', power: 1.5, shadow: 0, sky: '#ffffff', ground: '#c5cbd6', hemi: 1.5, ambient: ['#ffffff', 0.4], lamp: ['#ffffff', 0], floor: 1 },
 };
 
-export interface SunState {
-  from: [number, number, number];
-  sun: string;
-  power: number;
-  shadow: number;
-  sky: string;
-  ground: string;
-  hemi: number;
-  ambientColor: string;
-  ambientPower: number;
-  lampColor: string;
-  lampPower: number;
-  floor: number;
-  nightFactor: number;
-  bg: string;
-}
-
-/** Computes realistic Addis Ababa solar arc + lighting colors for any hour between 6.0 (dawn) and 22.0 (night). */
-export function sunStateForHour(hour: number): SunState {
-  const h = THREE.MathUtils.clamp(hour, 6, 22);
-  const c = (hex: string) => new THREE.Color(hex);
-  const lerpHex = (a: string, b: string, t: number) => '#' + c(a).lerp(c(b), THREE.MathUtils.clamp(t, 0, 1)).getHexString();
-  const mix = THREE.MathUtils.lerp;
-  if (h >= 19.2 || h <= 6.0) {
-    return {
-      from: [-0.5, 0.85, -0.35], sun: '#b8c8ff', power: 0.42, shadow: 0.85,
-      sky: '#8b9fd4', ground: '#1d2029', hemi: 0.62, ambientColor: '#c9d4ff', ambientPower: 0.2,
-      lampColor: '#ffdcb0', lampPower: 1.15, floor: 0.45, nightFactor: 1, bg: '#121a30',
-    };
-  }
-  const dayT = (h - 6) / 12.8;   // 0 sunrise .. 0.5 noon .. 1 sunset
-  const az = mix(-1.15, 1.15, dayT);
-  const elev = Math.max(0.14, Math.sin(Math.PI * THREE.MathUtils.clamp(dayT, 0, 1)) * 1.12);
-  const from: [number, number, number] = [Math.sin(az) * Math.cos(elev * 0.65), elev, Math.cos(az) * 0.72 + 0.2];
-  // Golden hour transition around morning (6..8.2) and evening (16.5..19.2)
-  const dawnK = h < 8.2 ? 1 - (h - 6) / 2.2 : 0;
-  const duskK = h > 16.5 ? (h - 16.5) / 2.7 : 0;
-  const gold = THREE.MathUtils.clamp(Math.max(dawnK, duskK), 0, 1);
-  const nf = h > 17.5 ? THREE.MathUtils.clamp((h - 17.5) / 1.7, 0, 1) : (h < 7.0 ? THREE.MathUtils.clamp((7.0 - h) / 1.0, 0, 1) : 0);
-  const sun = lerpHex(lerpHex('#fff3e0', '#ffab66', gold), '#b8c8ff', nf * 0.85);
-  const sky = lerpHex(lerpHex('#eef5ff', '#f3c19b', gold * 0.7), '#7b92c7', nf);
-  const ground = lerpHex(lerpHex('#b5ab9c', '#7a6354', gold * 0.65), '#1d2029', nf);
-  const bg = lerpHex(lerpHex('#e9eef5', '#efd2b7', gold * 0.55), '#121a30', nf);
-  return {
-    from,
-    sun,
-    power: mix(mix(2.55, 2.05, gold), 0.42, nf),
-    shadow: mix(1.0, 0.85, nf),
-    sky,
-    ground,
-    hemi: mix(mix(1.58, 1.15, gold), 0.62, nf),
-    ambientColor: lerpHex('#ffffff', '#c9d4ff', nf),
-    ambientPower: mix(0.12, 0.2, nf),
-    lampColor: lerpHex('#fff8ee', '#ffdcb0', Math.max(gold * 0.5, nf)),
-    lampPower: mix(2.05, 1.15, nf),
-    floor: mix(0.32, 0.45, nf),
-    nightFactor: nf,
-    bg,
-  };
-}
-
 /** The spots of air: enough for every material to be lit alike, few enough to be worked out in a blink. */
 const AIR_SHADER = `
   uniform highp sampler2DShadow uDepth; uniform mat4 uLight; uniform vec3 uMin, uDir; uniform vec4 uGrid; uniform float uStep, uPower, uBias;
@@ -191,15 +131,18 @@ export class LightRig {
   private grid: THREE.WebGL3DRenderTarget | null = null;
   private add: Pass | null = null;
   private layer: Pass | null = null;
-  private raf = 0; private timer = 0; private done = 0; private last = 0; private perFrame = 4; private shown = false;
-  private readonly touch = isTouch();
+  private raf = 0; private timer = 0; private done = 0; private perFrame = 4; private lit = false;
+  private readonly pace: Pace;
+  private readonly light: boolean;                       // a phone, or no graphics card: smaller maps, fewer directions
   private readonly rays: THREE.Vector4[];
   constructor(private gl: THREE.WebGLRenderer, private invalidate: () => void) {
     const s = this.sun.shadow;
+    this.pace = new Pace(gl);
+    this.light = isTouch() || isSoftware(gl);
     this.sun.castShadow = true;
-    s.mapSize.setScalar(this.touch ? 1536 : 3072);
+    s.mapSize.setScalar(this.light ? 1536 : 3072);
     s.autoUpdate = false; s.radius = 2; s.bias = -0.0002; s.normalBias = 0.06;
-    const n = this.touch ? 24 : 64, golden = Math.PI * (3 - Math.sqrt(5));
+    const n = this.light ? 24 : 64, golden = Math.PI * (3 - Math.sqrt(5));
     this.rays = Array.from({ length: n }, (_, i) => {   // evenly round the ball: the sky above, the light the street throws back below
       const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * golden;
       return new THREE.Vector4(Math.cos(a) * r, y, Math.sin(a) * r, y > 0 ? 0.75 + 0.5 * y : 0.35);
@@ -262,14 +205,22 @@ export class LightRig {
    *  its one shadow map and looks at it a little to the side instead. */
   wobble(k: number) {
     const a = k * 2.399963, r = Math.sqrt((k % 16 + 0.5) / 16);
-    if (!this.touch) { this.aim(Math.cos(a) * r * 0.012, Math.sin(a) * r * 0.012); return; }
+    if (!this.light) { this.aim(Math.cos(a) * r * 0.012, Math.sin(a) * r * 0.012); return; }
     const s = this.sun.shadow;
     if (s.needsUpdate) return;
     this.straight ??= s.matrix.clone();
     s.matrix.copy(this.straight);
     s.matrix.elements[12] += Math.cos(a) * r * 1.8 / s.mapSize.x; s.matrix.elements[13] += Math.sin(a) * r * 1.8 / s.mapSize.y;
   }
-  settle() { if (this.straight) { this.sun.shadow.matrix.copy(this.straight); this.straight = null; } else if (!this.touch) this.aim(); }
+  settle() { if (this.straight) { this.sun.shadow.matrix.copy(this.straight); this.straight = null; } else if (!this.light) this.aim(); }
+
+  private early = true;   // the building is not on the screen yet
+  /** It is: only now the light from the sky is worked out. The first picture comes before everything that makes it better. */
+  shown() {
+    if (!this.early) return;
+    this.early = false;
+    this.raf = requestAnimationFrame(() => { this.timer = window.setTimeout(() => this.begin(), 60); });
+  }
 
   /** The building changed (or is shown for the first time): new shadow, and the sky light worked out again. */
   refresh(b: Shaped) {
@@ -288,14 +239,14 @@ export class LightRig {
     for (const l of b.inside) twin(l, this.plain, true);
     for (const [m, t] of this.twinOf) if (!seen.has(m)) { t.removeFromParent(); this.twinOf.delete(m); }
     cancelAnimationFrame(this.raf); clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.begin(), b.wait ?? (this.grid ? 30 : 0));   // several changes at once: worked out once
+    if (!this.early) this.timer = window.setTimeout(() => this.begin(), b.wait ?? 30);   // several changes at once: worked out once
     this.invalidate();
   }
 
   private begin() {
     if (!canAddUp(this.gl)) return;
     const box = this.box.clone().expandByVector(new THREE.Vector3(8, 0, 8)), size = box.getSize(new THREE.Vector3());
-    const step = THREE.MathUtils.clamp(Math.cbrt((size.x * (size.y + 3) * size.z) / (this.touch ? 0.7e6 : 2.6e6)), 0.4, 1.2);
+    const step = THREE.MathUtils.clamp(Math.cbrt((size.x * (size.y + 3) * size.z) / (this.light ? 0.7e6 : 2.6e6)), 0.4, 1.2);
     box.min.y -= step; box.max.y += 2.5 * step;
     box.getSize(size);
     const nx = Math.ceil(size.x / step), ny = Math.ceil(size.y / step), nz = Math.ceil(size.z / step);
@@ -306,7 +257,7 @@ export class LightRig {
       this.grid = new THREE.WebGL3DRenderTarget(nx, nz, ny, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     }
     if (!this.depth) {
-      const px = this.touch ? 512 : 1024;
+      const px = this.light ? 512 : 1024;
       this.depth = new THREE.WebGLRenderTarget(px, px, { depthTexture: new THREE.DepthTexture(px, px) });
       const d = this.depth.depthTexture!;
       d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter;
@@ -318,18 +269,19 @@ export class LightRig {
     u.uMin.value.copy(box.min); u.uStep.value = step; u.uGrid.value.set(nx, ny, nz, across);
     const old = this.gl.getClearAlpha(), oldC = this.gl.getClearColor(new THREE.Color());
     this.gl.setRenderTarget(this.sum); this.gl.setClearColor('#000000', 0); this.gl.clear(true, false, false); this.gl.setRenderTarget(null); this.gl.setClearColor(oldC, old);
-    this.done = 0; this.last = performance.now();
+    this.done = 0; this.pace.forget();
     this.raf = requestAnimationFrame(() => this.work());
   }
 
   private work() {
-    const now = performance.now(), took = now - this.last;
-    this.last = now;
-    if (this.done) this.perFrame = Math.max(1, Math.min(this.touch ? 4 : 16, took > 40 ? this.perFrame >> 1 : took < 20 ? this.perFrame + 1 : this.perFrame));
+    this.raf = requestAnimationFrame(() => this.work());
+    if (!this.pace.done()) return;   // the last directions are still being drawn
+    if (this.done >= this.rays.length) { cancelAnimationFrame(this.raf); this.finish(); return; }
+    const took = this.pace.took;
+    if (took) this.perFrame = Math.max(1, Math.min(this.light ? 4 : 16, took > 40 ? this.perFrame >> 1 : took < 25 ? this.perFrame * 2 : this.perFrame));
     for (let k = 0; k < this.perFrame && this.done < this.rays.length; k++) this.look(this.rays[this.done++]);
     this.gl.setRenderTarget(null);
-    if (this.done < this.rays.length) this.raf = requestAnimationFrame(() => this.work());
-    else this.finish();
+    this.pace.given();
   }
   /** One direction: which spots of air see the sky that way? */
   private look(ray: THREE.Vector4) {
@@ -357,8 +309,8 @@ export class LightRig {
     AIR.map.value = this.grid!.texture; AIR.step.value = step;
     AIR.min.value.copy(g.uMin.value); AIR.scale.value.set(1 / (nx * step), 1 / (ny * step), 1 / (nz * step));
     if (this.mode === 'flat') AIR.on.value = 0;
-    else if (this.shown) AIR.on.value = 1;
-    else { this.shown = true; const t0 = performance.now(), fade = () => {   // the first time it comes up softly
+    else if (this.lit) AIR.on.value = 1;
+    else { this.lit = true; const t0 = performance.now(), fade = () => {   // the first time it comes up softly
       AIR.on.value = this.mode === 'flat' ? 0 : Math.min(1, (performance.now() - t0) / 350);
       this.invalidate();
       if (AIR.on.value > 0 && AIR.on.value < 1 || performance.now() - t0 < 20) this.raf = requestAnimationFrame(fade);
@@ -371,7 +323,7 @@ export class LightRig {
     this.sum = this.grid = null;
   }
   dispose() {
-    cancelAnimationFrame(this.raf); clearTimeout(this.timer);
+    cancelAnimationFrame(this.raf); clearTimeout(this.timer); this.pace.forget();
     this.freeGrid();
     this.depth?.depthTexture?.dispose(); this.depth?.dispose(); this.add?.dispose(); this.layer?.dispose();
     this.depth = this.add = this.layer = null;
@@ -380,20 +332,33 @@ export class LightRig {
   }
 }
 
+/** How far the eyes are open: 0 = used to daylight, 1 = used to a room. Whoever walks in gets used to it in a moment (Walk.tsx). */
+const PUPIL = { day: true, room: 0 };
+export function lookOut(gl: THREE.WebGLRenderer, room = PUPIL.room) {
+  PUPIL.room = room;
+  gl.toneMappingExposure = PUPIL.day ? 0.92 + 0.36 * room : 1 + 0.16 * room;
+}
+
 const rigs = new WeakMap<THREE.Scene, LightRig>();
 export const rigOf = (scene: THREE.Scene) => rigs.get(scene) ?? null;
 
-/** The lights of a 3D view: put it before the building. */
-export function Lights({ mode = 'day', sunHour }: { mode?: LightMode; sunHour?: number }) {
+/** The lights of a 3D view: put it before the building (what is set here goes into the building's shaders). */
+/** `sun`: the light of an hour of the day (three/sun.ts) in place of the look's own. */
+export function Lights({ mode = 'day', sun }: { mode?: LightMode; sun?: SunState | null }) {
   const gl = useThree((s) => s.gl), scene = useThree((s) => s.scene), invalidate = useThree((s) => s.invalidate);
   const rig = useMemo(() => new LightRig(gl, () => invalidate()), [gl, invalidate]);
-  const sunState = useMemo(() => (sunHour !== undefined && mode !== 'flat' ? sunStateForHour(sunHour) : null), [sunHour, mode]);
+  const sunState = mode !== 'flat' && sun ? sun : null;
   useLayoutEffect(() => {
     rigs.set(scene, rig);
     scene.fog ??= new THREE.Fog('#ffffff', 1e5, 2e5);   // far away until the surroundings use it (SiteFog)
     return () => { rigs.delete(scene); };
   }, [scene, rig]);
-  useLayoutEffect(() => { rig.setMode(mode, sunState); invalidate(); }, [rig, mode, sunState, invalidate]);
+  useLayoutEffect(() => {
+    // the same filmic curve by day and by night: bright aluminium and white panels keep their texture without clipping
+    gl.toneMapping = THREE.ACESFilmicToneMapping;
+    PUPIL.day = mode !== 'night' && !(sunState && sunState.nightFactor > 0.55); lookOut(gl);
+    rig.setMode(mode, sunState); invalidate();
+  }, [gl, rig, mode, sunState, invalidate]);
   useEffect(() => () => rig.dispose(), [rig]);
   const m = MODES[mode];
   return (

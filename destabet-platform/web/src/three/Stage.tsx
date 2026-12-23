@@ -51,7 +51,10 @@ export function Stage({ children, position = [30, 25, 30], fov = 45, far = 1000 
         size, events, frameloop: 'demand', dpr: [1, 2], camera: { position, fov, far },
         shadows: { type: PCFShadowMap }, gl: { antialias: true, powerPreference: 'high-performance' },
         // clicks search the model's own pieces too: they are on a layer the camera does not draw (three/batch.ts)
-        onCreated: (s) => { s.raycaster.layers.enableAll(); s.events.connect?.(box.current!); },
+        onCreated: (s) => {
+          s.raycaster.layers.enableAll(); s.events.connect?.(box.current!);
+          s.gl.debug.checkShaderErrors = import.meta.env.DEV;   // asking for the error texts of every shader stops the page: only while developing
+        },
       }).catch((e: unknown) => setError({ e }));
       root.current.render(<Catch onError={(e) => setError({ e })}><Suspense fallback={null}>{children}</Suspense></Catch>);
     } catch (e) { setError({ e }); }

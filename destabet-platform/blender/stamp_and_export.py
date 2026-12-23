@@ -19,7 +19,7 @@ import bpy
 
 UNIT = re.compile(r"^UNIT_([0-9A-Z]{1,8})$")
 FLR = re.compile(r"^FLR_(Ground|B?\d{1,2})$")
-SHOP = re.compile(r"^SHOP_[A-Z]+(?:_BACK)?_\d{2,3}$")   # _BACK: the back galleries (when the back mirrors the front)
+SHOP = re.compile(r"^SHOP_[A-Z]+(?:_BACK|_TIP)?_\d{2,3}$")   # _BACK: the back galleries (when the back mirrors the front)
 
 
 def args():
@@ -78,6 +78,8 @@ def main():
             seen_units[num] = n
             o["kind"], o["unit_number"], o["floor_key"] = "unit", num, floor_key(p.name)
             o["building_id"], o["clickable"] = a.building, True
+            if o.get("part_of") is not None and not bpy.data.objects.get(f"UNIT_{o['part_of']}"):
+                errors.append(f"{n}: part_of {o['part_of']}: there is no UNIT_{o['part_of']}")
             want = f"MAT_UNIT_{num}"
             mats = [s.material for s in o.material_slots if s.material]
             if len(mats) != 1 or mats[0].name != want or mats[0].users > 1:
@@ -104,7 +106,7 @@ def main():
             # shop front from blender/facade_kit.py: clicking it selects the unit behind it (extras.unit_number)
             p = o.parent
             if not SHOP.match(n):
-                errors.append(f"{n}: shop front names are SHOP_<FLOOR>_<nn> or SHOP_<FLOOR>_BACK_<nn> (SHOP_GROUND_01)")
+                errors.append(f"{n}: shop front names are SHOP_<FLOOR>_<nn>, SHOP_<FLOOR>_BACK_<nn> or SHOP_<FLOOR>_TIP_<nn> (SHOP_GROUND_01)")
             elif not (p and FLR.match(p.name)):
                 errors.append(f"{n}: parent must be a FLR_ object")
             else:
@@ -138,7 +140,8 @@ def main():
         if c.name.startswith("REF_"):
             c.exclude = True
     bpy.ops.export_scene.gltf(filepath=a.out_glb, export_format="GLB", export_extras=True, export_yup=True, export_apply=True)
-    print(f"OK: {len(seen_units)} units exported to {a.out_glb}")
+    upstairs = sum(1 for o in bpy.data.objects if o.name.startswith("UNIT_") and o.get("part_of"))
+    print(f"OK: {len(seen_units) - upstairs} units{f' (+ {upstairs} pieces of them upstairs)' if upstairs else ''} exported to {a.out_glb}")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { Icon } from '../icons';
 import { floorLabel, floorOrder } from './floors';
 import type { Side } from './rooms';
 import { SHOP_KINDS, exampleKind, type ShopKind } from './shopKinds';
@@ -7,15 +8,16 @@ import type { WalkRequest, WalkTo } from './Walk';
 
 /** The page side of Walk inside (three/Walk.tsx), shared by the dashboard's 3D view and the visitors' QR page. */
 
-/** Walk state: on or off, the floor and unit the walk is in, the shop that is open in front, what shops are shown as on this
- *  screen, and where to go: the main door, the lift, a unit's door. Esc stops the walk. */
+const NOWHERE = { floor: null as string | null, unit: null as string | null, open: null as string | null, example: null as ShopKind | null };
+/** Walk state: on or off, the floor and unit the walk is in, the shop that is open in front (and what the plan has it as),
+ *  what shops are shown as on this screen, and where to go: the main door, the lift, a unit's door. Esc stops the walk. */
 export function useWalk() {
   const [walking, setWalking] = useState(false);
   const [req, setReq] = useState<WalkRequest>({ to: { at: 'door' }, seq: 0 });
-  const [{ floor, unit, open }, setAt] = useState<{ floor: string | null; unit: string | null; open: string | null }>({ floor: null, unit: null, open: null });
+  const [{ floor, unit, open, example }, setAt] = useState(NOWHERE);
   const [tried, setTried] = useState<Record<string, ShopKind>>({});   // shops shown as something else for now
   const stop = useCallback(() => {
-    setWalking(false); setAt({ floor: null, unit: null, open: null });
+    setWalking(false); setAt(NOWHERE);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }, []);
   useEffect(() => {
@@ -26,8 +28,8 @@ export function useWalk() {
   }, [walking, stop]);
   const go = (to: WalkTo) => { setReq((r) => ({ to, seq: r.seq + 1 })); setWalking(true); };
   return {
-    walking, floor, unit, open, tried, stop,
-    onAt: useCallback((f: string, u: string | null, o: string | null) => setAt({ floor: f, unit: u, open: o }), []),
+    walking, floor, unit, open, example, tried, stop,
+    onAt: useCallback((f: string, u: string | null, o: string | null, example: ShopKind | null = null) => setAt({ floor: f, unit: u, open: o, example }), []),
     show: (u: string, kind: ShopKind) => setTried((t) => ({ ...t, [u]: kind })),
     req: walking ? req : null,
     home: () => go({ at: 'door' }),   // also starts a walk
@@ -40,7 +42,7 @@ export function useWalk() {
 export function InPerson({ unit, floorKey, sides, onGo, label }: { unit: string; floorKey: string; sides: Side[]; onGo: (unit: string, side: Side) => void; label?: string }) {
   if (!sides.length) return null;
   const both = sides.includes('front') && sides.includes('corridor');
-  const name = (s: Side) => (s === 'in' ? 'Inside' : !both ? 'At the door' : s === 'corridor' ? 'Corridor door' : floorKey === 'ground' ? 'Street door' : 'Gallery door');
+  const name = (s: Side) => (s === 'in' ? 'Inside' : !both ? 'At the door' : s === 'corridor' ? (floorOrder(floorKey) < 0 ? 'Back door' : 'Corridor door') : floorOrder(floorKey) < 0 ? 'Front door' : floorKey === 'ground' ? 'Street door' : 'Gallery door');
   const tell = (s: Side) => (s === 'in' ? 'Stand just inside the door and look round the unit' : `Stand outside in front of the ${name(s).toLowerCase().replace('at the ', '')}`);
   return (
     <div className="in-person" role="group" aria-label={`See unit ${unit} in person`}>
@@ -52,8 +54,8 @@ export function InPerson({ unit, floorKey, sides, onGo, label }: { unit: string;
 
 /** The shop one stands in front of, or in, and the business it is shown as. When nobody has said what it is, it is an
  *  example and says so. `onSave` (the office): keeps the choice for the unit. */
-export function ShownAs({ unit, floorKey, stored, tried, onTry, onSave }: { unit: string; floorKey: string; stored?: ShopKind; tried?: ShopKind; onTry: (unit: string, kind: ShopKind) => void; onSave?: (unit: string, kind: ShopKind) => Promise<unknown> }) {
-  const kind = tried ?? stored ?? exampleKind(floorKey, unit);
+export function ShownAs({ unit, floorKey, stored, tried, example, onTry, onSave }: { unit: string; floorKey: string; stored?: ShopKind; tried?: ShopKind; example?: ShopKind | null; onTry: (unit: string, kind: ShopKind) => void; onSave?: (unit: string, kind: ShopKind) => Promise<unknown> }) {
+  const kind = tried ?? stored ?? example ?? exampleKind(floorKey, unit);
   const [busy, setBusy] = useState(false);
   return (
     <div className="shown-as" role="group" aria-label={`Unit ${unit} in the 3D`}>
@@ -78,7 +80,8 @@ export function ModelCredits() {
   );
 }
 
-/** The bar over the 3D while walking: where you are, how to move, Night or Day, back to the door, full screen, stop. */
+/** Over the 3D while walking, and as little of it as possible: where you are and the shop in front (top left), how to move (for
+ *  the first seconds, then behind the "?"), and at the foot Night or Day, back to the door, full screen, stop. */
 export function WalkPanel({ floorName, unit, night, onNight, onHome, onStop, fullScreenOf, children }: {
   floorName?: string | null; unit?: string | null; night: boolean; onNight: () => void; onHome: () => void; onStop: () => void;
   fullScreenOf?: RefObject<HTMLElement | null>;
@@ -89,17 +92,27 @@ export function WalkPanel({ floorName, unit, night, onNight, onHome, onStop, ful
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else fullScreenOf?.current?.requestFullscreen?.().catch(() => {});
   };
+  const [help, setHelp] = useState(true), ready = !!floorName;
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => setHelp(false), 10_000);
+    return () => clearTimeout(t);
+  }, [ready]);
   return (
     <div className="walk-panel" role="group" aria-label="Walk">
-      <p className="walk-hint"><b>{floorName ?? 'Getting ready…'}{unit ? ` · in ${unit}` : ''}</b>
-        <span> · <span className="on-mouse">Click</span><span className="on-touch">Tap</span> the floor to walk there, a door to go in · drag to look round</span>
-        <span className="walk-keys"> · W A S D or arrows, Shift = faster</span></p>
-      {children}
-      <div className="walk-buttons">
-        <button onClick={onNight} aria-pressed={night}>{night ? 'Day' : 'Night'}</button>
-        <button onClick={onHome}>Main door</button>
-        {canFull && <button onClick={full}>Full screen</button>}
-        <button className="secondary" onClick={onStop}>Stop walking</button>
+      <div className="walk-top on3d">
+        <p className="walk-hint"><b>{floorName ?? 'Getting ready…'}{unit ? ` · in ${unit}` : ''}</b>
+          <button className="ask" aria-label="How to walk" aria-expanded={help} title="How to walk" onClick={() => setHelp(!help)}>?</button></p>
+        {children}
+      </div>
+      {help && ready && <p className="walk-help on3d">
+        <span className="on-mouse">Click</span><span className="on-touch">Tap</span> the floor to walk there, a door to go in, a stair to take it. Drag to look round.
+        <span className="walk-keys"> Keys: W A S D or the arrows, Shift = faster.</span></p>}
+      <div className="walk-buttons on3d">
+        <button className="ico" onClick={onNight} aria-pressed={night}><Icon name={night ? 'sun' : 'moon'} size={16} />{night ? 'Day' : 'Night'}</button>
+        <button className="ico" onClick={onHome}><Icon name="door" size={16} />Main door</button>
+        {canFull && <button className="ico" onClick={full}><Icon name="expand" size={16} />Full screen</button>}
+        <button className="ico" onClick={onStop}><Icon name="close" size={16} />Stop<span className="more"> walking</span></button>
       </div>
     </div>
   );

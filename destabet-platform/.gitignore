@@ -12,3 +12,6 @@ projects/*/photos/*.jpeg
 projects/*/photos/*.png
 projects/*/.env
 projects/*/rough_spec.yaml.bak
+# compressed copies for the web server (scripts/build_3d.sh and the web build make them)
+*.glb.br
+*.glb.gz

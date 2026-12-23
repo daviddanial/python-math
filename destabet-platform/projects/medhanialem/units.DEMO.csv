@@ -1,56 +1,36 @@
 floor_key,floor_name,unit_number,size_m2,rent_gross
-ground,Ground Floor,G01,58,60000
-ground,Ground Floor,G02,58,60000
-ground,Ground Floor,G03,58,60000
-ground,Ground Floor,G04,58,60000
-ground,Ground Floor,G05,58,60000
-ground,Ground Floor,G06,58,60000
-ground,Ground Floor,G07,58,60000
-ground,Ground Floor,G08,58,60000
-ground,Ground Floor,G09,58,60000
-ground,Ground Floor,G10,58,60000
-ground,Ground Floor,G11,58,60000
-ground,Ground Floor,G12,58,60000
-ground,Ground Floor,G13,58,60000
-ground,Ground Floor,G14,58,60000
-ground,Ground Floor,G15,58,60000
-ground,Ground Floor,G16,58,60000
-ground,Ground Floor,G17,58,60000
-ground,Ground Floor,G18,58,60000
-ground,Ground Floor,G19,58,60000
-ground,Ground Floor,G20,58,60000
-ground,Ground Floor,G21,58,60000
-ground,Ground Floor,G22,58,60000
-ground,Ground Floor,G23,58,60000
-ground,Ground Floor,G24,58,60000
-ground,Ground Floor,G25,58,60000
-ground,Ground Floor,G26,58,60000
-1,Floor 1,101,58,35000
-1,Floor 1,102,58,35000
-1,Floor 1,103,58,35000
-1,Floor 1,104,58,35000
-1,Floor 1,105,58,35000
-1,Floor 1,106,58,35000
-1,Floor 1,107,58,35000
-1,Floor 1,108,58,35000
-1,Floor 1,109,58,35000
-1,Floor 1,110,58,35000
-1,Floor 1,111,58,35000
-1,Floor 1,112,58,35000
-1,Floor 1,113,58,35000
-1,Floor 1,114,58,35000
-1,Floor 1,115,58,35000
-1,Floor 1,116,58,35000
-1,Floor 1,117,58,35000
-1,Floor 1,118,58,35000
-1,Floor 1,119,58,35000
-1,Floor 1,120,58,35000
-1,Floor 1,121,58,35000
-1,Floor 1,122,58,35000
-1,Floor 1,123,58,35000
-1,Floor 1,124,58,35000
-1,Floor 1,125,58,35000
-1,Floor 1,126,58,35000
+b1,Underground,U01,24,30000
+b1,Underground,U02,29,30000
+b1,Underground,U03,33,30000
+b1,Underground,U04,36,30000
+b1,Underground,U05,38,30000
+b1,Underground,U06,39,30000
+b1,Underground,U07,39,30000
+b1,Underground,U08,39,30000
+b1,Underground,U09,38,30000
+b1,Underground,U10,36,30000
+b1,Underground,U11,33,30000
+b1,Underground,U12,28,30000
+b1,Underground,U13,23,30000
+b1,Underground,U14,33,12000
+b1,Underground,U15,29,12000
+b1,Underground,U16,26,12000
+b1,Underground,U17,24,12000
+b1,Underground,U18,25,12000
+b1,Underground,U19,28,12000
+b1,Underground,U20,30,12000
+b1,Underground,U21,31,12000
+b1,Underground,U22,32,12000
+b1,Underground,U23,33,12000
+b1,Underground,U24,40,12000
+b1,Underground,U25,39,12000
+b1,Underground,U26,33,12000
+ground,Ground Floor,G01,406,190000
+ground,Ground Floor,G03,339,285000
+ground,Ground Floor,G05,702,475000
+ground,Ground Floor,G07,1578,1140000
+ground,Ground Floor,G12,333,380000
+1,Floor 1,,,
 2,Floor 2,201,58,30000
 2,Floor 2,202,58,30000
 2,Floor 2,203,58,30000

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from 'react';
-import { api, getToken, setToken } from './lib/api';
+import { getMe, getToken, setToken } from './lib/api';
+import { fetchEarly, firstCompany } from './lib/first';
 import { useLoad } from './lib/useLoad';
 import { Icon, type IconName } from './icons';
 import { QuickSearch, type Jump } from './QuickSearch';
@@ -49,8 +50,6 @@ const MONEY_VIEW = ['admin', 'manager', 'accountant', 'auditor'];
 const canSee = (p: Page, role: string | undefined) =>
   p === 'settings' ? role === 'admin' : p === 'money' || p === 'reports' ? MONEY_VIEW.includes(role ?? '') : true;
 
-interface Me { user: { username: string; role: string }; company: { name: string; today: string }; todayEth: string }
-
 function Shell() {
   const h = location.hash.slice(1);
   const initial: Page = h === 'building' ? 'dashboard' : (h as Page) in PAGES ? (h as Page) : 'dashboard';
@@ -59,7 +58,7 @@ function Shell() {
   const [menu, setMenu] = useState(false); // phone: ☰ opens the page list from the side
   const [mapUnit, setMapUnit] = useState<string | null>(null); // Units → "Put on 3D map" opens the editor on that unit
   const [jumpQ, setJumpQ] = useState(''); // search box → Tenants / Units opened already searched for that name or unit
-  const me = useLoad(() => api<Me>('/me'), []);
+  const me = useLoad(getMe, []);
   useEffect(() => { if (me.data) document.title = `${me.data.company.name} — Property`; }, [me.data]);
   const go = (p: Page, q = '') => { if (p !== 'dashboard') setMapUnit(null); setJumpQ(q); setMenu(false); setPage(p); location.hash = p; window.scrollTo(0, 0); };
   const jump = (j: Jump) => (j.kind === 'page' ? go(j.page as Page) : j.kind === 'tenant' ? go('tenants', j.name) : go('units', j.unitNumber));
@@ -133,6 +132,13 @@ function Shell() {
       </div>
     </div>
   );
+}
+
+// A start on a page with the 3D building: its parts come side by side, not one after the other.
+{
+  const h = location.hash.slice(1), visit = h.startsWith('visit'), home = !visit && !!getToken() && (h === 'dashboard' || !(h in PAGES));
+  if (home) for (const part of [import('./pages/Dashboard'), import('./pages/Building3D')]) part.catch(() => {});   // the page itself says so when one fails
+  if (home || visit || !getToken()) void firstCompany().then((c) => { if (c?.model) fetchEarly(c.model.url); });
 }
 
 export function App() {

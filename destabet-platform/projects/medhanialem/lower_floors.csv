@@ -1,0 +1,42 @@
+# The two lower floors and the underground, as told by the owner on 2026-12-23:
+#   ground floor and floor 1 belong together; every shop on them goes through to the back. Bank, men's and women's
+#   clothing, (main entrance), bank, a big fast food, clothing at the tip. Under them an underground floor like floor 2:
+#   13 shops along the street (U01-U13), the back units (U14-U26) are stores.
+# Used by:  scripts/project.sh medhanialem lower-floors [--apply]      (needs only Python; a dry run without --apply)
+#   joins = the old units that became part of this shop. They are taken out of the app, but only while they have no lease.
+#   size_m2 = both floors together, from the building plan (rough_spec.draft.yaml): correct it with the measured size.
+# The numbers U01-U26 and which unit gives the joined shop its number are a proposal: change them here AND in
+# rough_spec.draft.yaml (`units:` of ground and floor 1) before the first --apply.
+floor_key,floor_name,unit_number,shop_type,size_m2,joins
+b1,Underground,U01,,24,
+b1,Underground,U02,,29,
+b1,Underground,U03,,33,
+b1,Underground,U04,,36,
+b1,Underground,U05,,38,
+b1,Underground,U06,,39,
+b1,Underground,U07,,39,
+b1,Underground,U08,,39,
+b1,Underground,U09,,38,
+b1,Underground,U10,,36,
+b1,Underground,U11,,33,
+b1,Underground,U12,,28,
+b1,Underground,U13,,23,
+b1,Underground,U14,store,33,
+b1,Underground,U15,store,29,
+b1,Underground,U16,store,26,
+b1,Underground,U17,store,24,
+b1,Underground,U18,store,25,
+b1,Underground,U19,store,28,
+b1,Underground,U20,store,30,
+b1,Underground,U21,store,31,
+b1,Underground,U22,store,32,
+b1,Underground,U23,store,33,
+b1,Underground,U24,store,40,
+b1,Underground,U25,store,39,
+b1,Underground,U26,store,33,
+ground,Ground Floor,G01,bank,406,G02 101 102
+ground,Ground Floor,G03,clothing,339,G04 G14 103 104 114
+ground,Ground Floor,G05,bank,702,G06 G15 G16 G17 105 106 115 116 117
+ground,Ground Floor,G07,fastfood,1578,G08 G09 G10 G11 G18 G19 G20 G21 G22 G23 G24 107 108 109 110 111 118 119 120 121 122 123 124
+ground,Ground Floor,G12,clothing,333,G13 G25 G26 112 113 125 126
+1,Floor 1,,,,

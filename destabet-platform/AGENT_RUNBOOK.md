@@ -37,10 +37,12 @@ destabet-platform/
 │                              layout_preview.py (layout.json → stand-alone 3D preview .html)
 ├── blender/                   build_from_layout.py (plans → semantic model → GLB), stamp_and_export.py (hand-modeled .blend → GLB),
 │                              facade_kit.py + FACADE_DETAIL.md (detailed facade from photos: curtain wall, bands, shopfronts, galleries, roof),
-│                              render_views.py (Cycles check renders)
+│                              underground_kit.py (sunken walk, stairs from the street, stores), interior_kit.py (atrium, hall, stairs, columns),
+│                              stairs.py (shared), render_views.py (Cycles check renders)
 ├── tools/                     optimize.mjs (meshopt/quantize, keeps hierarchy), validate.mjs (CI gate for the GLB), compare_sheet.py (photo ↔ render)
 ├── projects/medhanialem/      first real property: LLM_INSTRUCTIONS.md, README (plan, owner questions), project.env (port 8089),
 │                              draft rough spec (map outline, curved front), facade_spec.yaml (every value MAP/PHOTO/ASSUMED), units CSV template + DEMO,
+│                              lower_floors.csv (joined shops + underground units, `project.sh medhanialem lower-floors`),
 │                              3d/ (ready-made demo GLB with the detailed facade, .blend, renders, facade report, preview.html)
 └── scripts/                   vps_bootstrap.sh, gen_env.sh, build_3d.sh, import_units.sh, smoke_test.sh, test_api.sh, setup_mobile.sh, Caddyfile
 ```
@@ -116,6 +118,7 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
 - [ ] **Settings → Login page photos**: upload 3 photos of the building (your own, no faces/plates). Log out: they cross-fade on the login page (and in the mobile app's login screen).
 - [ ] **Settings → QR codes**: make one, open its Preview link in a private window: free shops only (green in 3D), contact button, no tenant names.
 - [ ] **Settings → Parking rules** + **Parking → Customer cars**: a registered plate is "customer" (free with pass), others pay the tariff; telebirr transaction ID can be stored at exit.
+- [ ] **Dashboard → Edit 3D map → Draw a new unit** → floor, Rectangle, two clicks in the corridor → **Make it unit …** (next free number, size as drawn): the number of units goes up by one, it is under Units and on the QR page; **Undo** takes it back.
 - [ ] **Units → + Add** a unit → "Put on 3D map" → the editor opens on **Draw a new unit** with it chosen → floor, Rectangle, two clicks → **Save as unit …**; it shows in its status colour. Then **Merge shops** (blue = keeps its number, amber = joins) → Merge → **Undo**; **Remove from the map** → Remove → Ctrl+Z. Steps and keys: `docs/MAP_EDITING.md`.
 - [ ] **Settings → SMS reminders**: Preview today lists the expected reminders; Send test to your own phone (queued without a gateway); Download CSV opens.
   With a gateway set in `.env` (docs/SMS.md) the test SMS arrives.
@@ -126,13 +129,15 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
   - Parking opens in **Gate** mode: exit → pay (cash / telebirr / CBE Birr / other; transaction ID needed for non-cash) → receipt on screen and printed (auto-print option);
   - the "Look" menu on the 3D view: Soft / Sharp / Blueprint / Night;
   - Settings → SMS: Amharic + English default texts; the firmer repeat-late warning is **off** until ticked.
+- [ ] **3D view** (`docs/3D_VIEW.md`): Front / Entrance / Corner / Tower / Top each show what they say; **Time** at 9:00 has sun on the front,
+  at 19:30 dusk with lit windows; a click on a unit shows its card on the picture; streets and trees stand round the building, on the QR page too.
 - [ ] **Walk inside + Night** (`docs/WALK_AND_NIGHT.md`, "Check after a deploy"):
-  - Dashboard → Walk inside starts at the main door; two clicks on the floor walk you into the alley.
+  - Dashboard → Walk inside starts at the main door; two clicks on the floor walk you into the hall, a click on the stair at its end takes you to floor 1.
   - Lift → 2 lands on the corridor, not inside a shop.
   - Floor 3 → click a unit → **Inside**: a furnished room, marked "example"; choose another kind under "shown as", **Save for this unit**, reload: it stays.
   - Night: lamps glow, and the sign boards glow but stay blank. Day goes back.
   - Numbers ticked while walking: the numbers are on the shop walls near you.
-  - The QR page on a phone: Walk inside, tap, drag, lift, Night, Stop walking.
+  - The QR page on a phone: Walk inside, tap, drag, lift, Night, Stop.
 
 ## 6. Phase 4: 3D pipeline with SAMPLE drawings (proves the toolchain)
 
@@ -249,6 +254,14 @@ Medhanialem's spec also has (owner photos 2026-12-21/22, details in `blender/FAC
 - **Surroundings:** `projects/<name>/3d/site.glb` (Sculta → Blender, or `cad/surroundings_from_osm.py`) is compressed by
   `tools/optimize_site.mjs` and published as `<code>_site.glb` next to the model (step 7; `SITE_GLB=none` leaves it out).
   The 3D view loads it with `?v=<model version>` so a new version is never served from the cache.
+- **Compressed copies:** step 7 also writes `.br` and `.gz` beside the published model and surroundings (needs Node 20.12+). The web
+  server sends those: about 0.4 MB instead of 2.2 MB. They are git-ignored; never edit a published model without making them again
+  (`node web/scripts/precompress.mjs 3d-build/published/<file>.glb`).
+- **How the 3D view looks, loads and draws**, its files and what to keep when changing it: `docs/3D_VIEW.md`.
+- **Joined shops, stairs, a floor under the ground** (rough spec `x_m`, `part_of`, `use`, `stairs:`, `key: b1`, `split_like`;
+  `cad/ROUGH_MODE.md` §2) and `underground:` in the facade spec, read by **`blender/underground_kit.py`** (between the facade and
+  the interior kit). The units in the app must match the plan: `scripts/project.sh <name> lower-floors` joins them as
+  `projects/<name>/lower_floors.csv` says; `model` stops with a message when that has not been done.
 - **`draft_revision`** in `rough_spec.draft.yaml`: when it is higher than the one in `rough_spec.yaml`,
   `scripts/project.sh <name> model` makes `rough_spec.yaml` from the draft again (the old one is kept as
   `rough_spec.yaml.bak`). Raise it whenever you change the draft, or your change never reaches the model.
@@ -311,7 +324,7 @@ How mobile picking works: `<model-viewer>` cannot pick nodes, so taps are resolv
 | Penalties | `GET /penalties`, `POST /penalties/generate` (returns counts), `PATCH /penalties/:id` (`negotiate`, `approve`, `pay`, `waive`, `cancel`) |
 | Parking | `GET/POST /parking`, `POST /parking/:id/exit` |
 | 3D | what a unit is shown as: `shopType` in `/units` and `unit-status` (docs/WALK_AND_NIGHT.md) · `GET/POST /buildings/:code/model`, `GET /buildings/:code/layout`, `GET /buildings/:code/unit-status`, `GET /buildings/:code/units/:n/summary` |
-| 3D map edits | `GET /buildings/:code/map`, `PUT /buildings/:code/map/links`, `POST /buildings/:code/map/shapes`, `PUT/DELETE /buildings/:code/map/shapes/:id` (docs/MAP_EDITING.md) |
+| 3D map edits | `GET /buildings/:code/map`, `PUT /buildings/:code/map/links`, `POST /buildings/:code/map/shapes`, `PUT/DELETE /buildings/:code/map/shapes/:id`, `POST …/shapes/:id/restore`, `POST /buildings/:code/map/units` (drawing → new unit) (docs/MAP_EDITING.md) |
 | Dashboard | `GET /dashboard` (counts, late payers, parking, money this month) |
 | Parking (customers, tariff) | `GET/PUT /parking/tariff`, `GET/POST/DELETE /parking/vehicles`, `GET /parking/:id/fee` (docs/PARKING.md) |
 | Login photos, profile, QR | `GET /public/branding`, `GET /public/photos/:n` (no login), `PUT/DELETE /settings/login-photos/:n`, `GET/PUT /settings/profile`, `GET/POST /qr-access`, `POST /qr-access/:id/revoke`, `POST /auth/qr`, `GET /visitor/overview` |

@@ -43,12 +43,13 @@ For Bole Medhanialem: `projects/medhanialem/facade_spec.yaml`.
 | `SHELL_Tower_CurtainGlass`, `…Frames`, `…Interior` | panel glass (spandrel row + 2 vision rows per floor), mullions, transoms, dark interior behind | `FACADE_KIT_Tower_Glass` |
 | | `tower.glass_from_floor: "4"` brings the tower glass down one podium floor; the podium's glazed band and roof edge then stop at the tower (`runs_clear`) | |
 | `SHELL_Tower_Bands` | stepped white bands (Bevel modifier) | `FACADE_KIT_Tower_Aluminium` |
-| `SHELL_Tower_CornerColumn` | one row of panels round the corner, **Array** modifier up the height, Bevel | 〃 |
+| `SHELL_Tower_CornerColumn` | rows of flat panels round the corner; grey behind the seams (fronts only: a quarter of the model's triangles went into the unseen backs before) | 〃 |
 | `SHELL_Tower_Cladding`, `…CladdingSlot`, `…EdgeFins`, `…CrownFins`, `…CrownGlass` | white panel sides with seams, glass slot, edge brackets, crown floor | 〃 |
 | `SHELL_Roof_Overhang`, `…OverhangRibs` | flared overhang: copper underside, white edge, light insets, ribs | `FACADE_KIT_Roof` |
 | `SHELL_Gallery_Slabs`, `…Railings`, `…Columns` | gallery floors and ceilings, near-black slab edges, downlights, glass railings with steel posts, handrail and shoe, white columns | `FACADE_KIT_Galleries` |
 | `SHELL_Podium_GlazedFloor`, `SHELL_Podium_Walls` | green glazed top floor, plain back and side walls | |
 | `SHOP_<FLOOR>_<nn>` (child of `FLR_<key>`) | **one per shop**: perimeter and division frames, clear glass, double door with pull handles, clerestory, bulkhead, shallow lit display | `FACADE_KIT_Shopfronts` |
+| | a front longer than `shops.door_every` (11 m) gets several doors; shops of the tip block: `SHOP_<FLOOR>_TIP_<nn>` (`tip.shop_floors`) | |
 | `SIGN_SHOP_<FLOOR>_<nn>` | its blank sign board | 〃 |
 | `GUIDE_PodiumFront` | the front as an editable **Bezier** curve (`REF_FACADE_GUIDES`, never exported) | |
 | `SHELL_Tip_*`, `SHELL_Tower_PunchedWindows`, `SHELL_Tower_FireStair`, `…_Back` | the white tip block at the right end, the tower's right side with punched windows and the round fire-escape cage, the back mirroring the front (`tip:`, `tower:`) | |
@@ -61,9 +62,19 @@ ceiling (faces down, so it never hides the floor seen from above), dome lamps in
 shop fronts both sides, glass display kiosks, a blank wall panel and a blank band across the end. `INT_` objects are
 `kind: "interior"`, hide with their floor and never take clicks. The alley itself comes from the layout:
 `cad/rough_to_layout.py` writes `floors[].entrance.alley` for the rough spec's `entrance: {centre_x_m, width_m, floors}`.
+With `entrance.hall_to_y_m` in the rough spec the alley becomes a **hall two floors high** (`INT_<floor>_Hall*`): the lamps
+hang from the upper ceiling and a gallery with a balustrade crosses its end.
+It also makes the **stairs** of the rough spec (`INT_<floor>_Stair_<id>`, `…_StairRail`; steps: `interior.stairs`, shared code in
+`blender/stairs.py`) and white columns inside the big shops (`…_ShopColumns`, `interior.shop_columns`).
+
+`blender/underground_kit.py` runs between the two, only when the plan has a floor under the ground (`key: b1`) and the spec has
+`underground:`. In front of that floor's shops the ground is open: a sunken walk (`INT_b1_Walk`) with a stair down from the
+pavement every `stair_every` metres (`INT_b1_StreetStair_<n>`), landings that are also the bridges to the ground-floor shops
+(`INT_ground_Bridges`), railings, and shelves in the store corridor (`INT_b1_Racks`). `BLD_*` gets the outline of the opening
+(`ground_opening`); the viewer cuts the surroundings open there.
 
 There is one object per family, with few materials, so the three.js scene stays under about 1,000 draw calls.
-Medhanialem (2026-12-22, with the tip, interior and entrance): about 2.8 MB GLB, 210 k triangles, 910 primitives (draw calls).
+Medhanialem (2026-12-23, with the joined lower floors, the stairs and the underground): about 2.2 MB GLB (433 KB over the line), 184 k triangles, 900 primitives in the file (the viewer draws them in far fewer calls: `web/src/three/batch.ts`).
 Shops are separate objects so they can be clicked.
 
 **Shop ↔ unit.** With `shops.modules: per_unit`, each stretch of the front where one unit stands behind the glass becomes one shop.
@@ -108,8 +119,8 @@ scripts/project.sh medhanialem model
 python blender/facade_kit.py --blend 3d-build/medhanialem.blend --layout 3d-build/layout.json --spec projects/medhanialem/facade_spec.yaml
 python blender/stamp_and_export.py --blend 3d-build/medhanialem.blend 3d-build/medhanialem_raw.glb --building medhanialem
 node tools/optimize.mjs 3d-build/medhanialem_raw.glb 3d-build/medhanialem_opt.glb
-node tools/validate.mjs 3d-build/medhanialem_opt.glb 3d-build/api_layout.json   # demo units: "OK: 153 units, 64 shop fronts"
-# check renders, about 40 s per view on 4 CPU cores (5 min for all 7):
+node tools/validate.mjs 3d-build/medhanialem_opt.glb 3d-build/api_layout.json   # demo units: "OK: 132 units (5 of them on two floors), 79 shop fronts"
+# check renders, about 40 s per view on 4 CPU cores (8 min for all 12; --only name,name for some of them):
 python blender/render_views.py --blend 3d-build/medhanialem.blend --out 3d-build/renders
 ```
 
@@ -117,7 +128,9 @@ python blender/render_views.py --blend 3d-build/medhanialem.blend --out 3d-build
 
 `render_views.py` renders these views:
 - `front`, `three_quarter`, `closeup_glass`, `closeup_shops`;
-- `photo1_below`, `photo2_roundabout`, `photo3_corner_up`, the three reference viewpoints.
+- `photo1_below`, `photo2_roundabout`, `photo3_corner_up`, the three reference viewpoints;
+- `entrance_street`, `entrance_three_quarter`, `alley_inside` (the main door and the hall behind it), `street_stairs` and
+  `underground_walk` (down to the underground shops, and in front of them).
 
 Lay each one beside its photo (Pillow only; `--overlay 0.5` adds a blended panel):
 ```bash
@@ -130,7 +143,7 @@ The photos themselves are kept out of git too (`.gitignore`: `projects/*/photos/
 - `medhanialem.blend`: open in desktop Blender (collections `FACADE_KIT_*`, Bezier `GUIDE_PodiumFront`);
 - `medhanialem_demo.glb`: the optimized app model (what `scripts/project.sh medhanialem model` publishes without Blender);
 - `facade_report.md`: every value with its source;
-- `renders/`: the 7 views above, plus `entrance_street`, `entrance_three_quarter` and `alley_inside` (the main door and the alley behind it).
+- `renders/`: the 12 views above.
 
 ## 5. Check before publishing
 

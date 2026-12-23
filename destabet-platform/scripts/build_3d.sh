@@ -99,15 +99,18 @@ else
 fi
 
 if [ -n "${FACADE_SPEC:-}" ] && [ "$FACADE_SPEC" != none ]; then
-  step "4b/8 Blender: architectural facade from $FACADE_SPEC (glass, aluminium, shop fronts, galleries, roof) + interior"
+  step "4b/8 Blender: architectural facade from $FACADE_SPEC (glass, aluminium, shop fronts, galleries, roof) + underground + interior"
   BL="$OUT/${BUILDING}.blend"
-  # interior_kit.py: atrium railings, columns, glass vault, marble corridors, entrance alley (when the spec has `interior:`)
+  # underground_kit.py: the sunken walk, its stairs from the street, the stores (when the plan has a floor below the street)
+  # interior_kit.py: atrium railings, columns, glass vault, marble corridors, entrance hall, stairs (when the spec has `interior:`)
   if [ -n "${BLENDER_PY:-}" ]; then
     "$BLENDER_PY" blender/facade_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
+    "$BLENDER_PY" blender/underground_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "$BLENDER_PY" blender/interior_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "$BLENDER_PY" blender/stamp_and_export.py --blend "$BL" "$OUT/${BUILDING}_raw.glb" --building "$BUILDING"
   else
     "${BLENDER:-blender}" -b "$BL" -P blender/facade_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
+    "${BLENDER:-blender}" -b "$BL" -P blender/underground_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "${BLENDER:-blender}" -b "$BL" -P blender/interior_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "${BLENDER:-blender}" -b "$BL" -P blender/stamp_and_export.py -- "$OUT/${BUILDING}_raw.glb" --building "$BUILDING"
   fi
@@ -148,6 +151,10 @@ if [ -n "${SITE_GLB:-}" ] && [ "$SITE_GLB" != none ]; then
     echo "WARNING: SITE_GLB=$SITE_GLB not found: the 3D view shows the building without its surroundings" >&2
   fi
 fi
+# .br and .gz copies: the web server sends these (web/nginx.conf), about a fifth of the model's size. They are made here and never go to git.
+PACK=("$OUT/published/$FILE"); [ -f "$OUT/published/${BUILDING}_site.glb" ] && PACK+=("$OUT/published/${BUILDING}_site.glb")
+node web/scripts/precompress.mjs "${PACK[@]}" && chmod 644 "$OUT/published/"*.br "$OUT/published/"*.gz 2>/dev/null \
+  || echo "NOTE: no compressed copies (node 20.12+ makes them); the web server then compresses the model itself, a little less well" >&2
 
 step "8/8 register as the active model"
 GEOM=${GEOM:-$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('geometry_source','cad'))" "$OUT/layout.json")}

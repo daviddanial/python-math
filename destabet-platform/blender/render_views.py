@@ -23,7 +23,31 @@ VIEWS = {   # name: (camera position, look-at point, lens mm) in model metres (x
     "photo1_below":     ((14.0, -36.0, 1.6), (34.0, 8.0, 22.0), 18),
     "photo2_roundabout": ((40.0, -62.0, 3.0), (34.0, 10.0, 17.0), 26),
     "photo3_corner_up": ((-5.0, -7.0, 1.6), (7.0, 6.0, 30.0), 15),   # left of the column, looking up-right
+    "entrance_street":  ((19.5, -9.5, 1.5), (19.5, 3.0, 3.4), 19),
+    "entrance_three_quarter": ((33.0, -13.0, 5.5), (19.5, 3.0, 3.5), 24),
+    "alley_inside":     ((19.2, 5.3, 1.95), (19.8, 14.0, 3.2), 15),   # the hall behind the main door, two floors high, with the stair at its end
+    "street_stairs":    ((36.0, -13.0, 7.5), (45.0, 3.5, -1.5), 26),  # down from the pavement to the underground shops
+    "underground_walk": ((30.4, -1.3, -1.85), (38.0, 1.9, -1.9), 15), # along the underground shop fronts, a stair up to the pavement
 }
+
+
+def open_ground(rings, x0, x1, y0, y1, step=0.1):
+    """Flat ground from (x0, y0) to (x1, y1) without what lies inside the outlines, in strips along x."""
+    ys = [y for r in rings for _, y in r]
+    lo, hi = min(ys), max(ys)
+    rows = [(y0, lo), (hi, y1)] + [(lo + i * step, min(hi, lo + (i + 1) * step)) for i in range(math.ceil((hi - lo) / step))]
+    quads = []
+    for a, b in rows:
+        y, spans = (a + b) / 2, []
+        for r in rings:
+            xs = sorted(p[0] + (q[0] - p[0]) * (y - p[1]) / (q[1] - p[1]) for p, q in zip(r, r[1:] + r[:1]) if (p[1] > y) != (q[1] > y))
+            spans += zip(xs[::2], xs[1::2])
+        x = x0
+        for u, v in sorted(spans) + [(x1, x1)]:
+            if u > x:
+                quads.append([(x, a), (u, a), (u, b), (x, b)])
+            x = max(x, v)
+    return quads
 
 
 def main():
@@ -54,16 +78,16 @@ def main():
             if o.name.startswith(("UNIT_", "COMMON_")):
                 o.hide_render = True
     # ground + street
-    bpy.ops.mesh.primitive_plane_add(size=600, location=(40, 20, -0.02))
-    g = bpy.context.active_object
-    g.name = "REF_Ground"
+    rings = next((json.loads(o["ground_opening"]) for o in sc.objects if o.get("ground_opening")), [])
+    quads = open_ground(rings, -260, 340, -280, 320) if rings else [[(-260, -280), (340, -280), (340, 320), (-260, 320)]]
+    me = bpy.data.meshes.new("REF_Ground")
+    me.from_pydata([(x, y, -0.02) for q in quads for x, y in q], [], [range(i * 4, i * 4 + 4) for i in range(len(quads))])
+    g = bpy.data.objects.new("REF_Ground", me)
     gm = bpy.data.materials.new("REF_Asphalt")
     gm.use_nodes = True
     gm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.09, 0.09, 0.095, 1)
     gm.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.9
     g.data.materials.append(gm)
-    for c in g.users_collection:
-        c.objects.unlink(g)
     ref.objects.link(g)
     # sun + sky (Addis, mid-morning, east-facing front)
     sun = bpy.data.objects.new("REF_Sun", bpy.data.lights.new("REF_Sun", "SUN"))

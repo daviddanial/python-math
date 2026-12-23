@@ -1,12 +1,15 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Bounds, OrbitControls } from '@react-three/drei';
+import type { Box3 } from 'three';
+import { Icon } from '../icons';
 import { etb } from '../lib/format';
 import type { Branding } from '../lib/types';
-import { Building, LOOKS, type DisplayStatus, type MapLink, type MapShape, type Pick } from '../three/Building';
+import { Building, LOOKS, SiteLayer, type DisplayStatus, type MapLink, type MapShape, type Pick } from '../three/Building';
 import { Lights } from '../three/light';
 import { SkyDome } from '../three/Night';
 import { Picture } from '../three/Picture';
 import { ModelProgress, Stage } from '../three/Stage';
+import { MapBy, useSite } from '../three/ViewHud';
 import { RefitOnExit } from '../three/Walk';
 import type { Side } from '../three/rooms';
 import { isShopKind, type ShopKind } from '../three/shopKinds';
@@ -51,6 +54,9 @@ export function Visitor({ token }: { token: string | null }) {
   const [sides, setSides] = useState<Side[]>([]);   // where the chosen shop can be seen from in person: its doors, inside
   const [night, setNight] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  // the streets round the building come after it, once it is on the screen
+  const [shown, setShown] = useState(false), [above, setAbove] = useState<Box3 | null>(null);
+  const siteUrl = useSite(o?.model, shown), back = LOOKS.find((l) => l.id === (night ? 'night' : 'soft'))!;
 
   useEffect(() => {
     (async () => {
@@ -82,7 +88,7 @@ export function Visitor({ token }: { token: string | null }) {
   const [sheet, setSheet] = useState<'peek' | 'open'>('peek');
   const inPerson = sel && sides.length > 0 ? <InPerson unit={sel.unitNumber} floorKey={sel.floorKey} sides={sides} label={walk.walking ? `Shop ${sel.unitNumber}` : 'See it in person'}
     onGo={(u, s) => { setSheet('peek'); walk.visit(u, s); }} /> : null;
-  const price = (u: { rentWithVat: number | null }) => (u.rentWithVat != null ? `${etb(u.rentWithVat)} / month` : 'Call for price');
+  const price = (u: { rentWithVat: number | null }, note = '') => (u.rentWithVat ? `${etb(u.rentWithVat)} / month${note}` : 'Call for price');   // hidden by the office, or not set yet
   const freeCount = (o?.units ?? []).filter((u) => u.available).length;
   const name = o?.company.name ?? branding?.company.name ?? '';
 
@@ -121,7 +127,7 @@ export function Visitor({ token }: { token: string | null }) {
       {err && <main><ErrorBox error={err} /></main>}
       {o && o.model && (
         <div className="v-stage">
-          <div className={`canvas-wrap v-canvas${walk.walking ? ' walking' : ''}`} ref={stageRef} style={{ background: LOOKS.find((l) => l.id === (night ? 'night' : 'soft'))?.back }}>
+          <div className={`canvas-wrap v-canvas${walk.walking ? ' walking' : ''}`} ref={stageRef} style={{ background: back.back }}>
             <ModelBoundary fallback={<div className="model-missing">The 3D view is not available on this device — the list of free shops has everything.</div>}>
               <Stage>
                 <Lights mode={night ? 'night' : 'day'} />
@@ -129,11 +135,12 @@ export function Visitor({ token }: { token: string | null }) {
                 <Suspense fallback={null}>
                   <Bounds fit clip observe={!walk.walking} margin={1.05}>
                     <Building url={o.model.url} links={o.map?.links} shapes={o.map?.shapes} status={status} palette={PALETTE} selected={pick} cutawayAbove={floor || null} hideShell
-                      look={night ? 'night' : 'soft'} walk={walk.req} onWalk={walk.onAt} kinds={kinds} onSides={setSides}
+                      look={night ? 'night' : 'soft'} walk={walk.req} onWalk={walk.onAt} kinds={kinds} onSides={setSides} onShown={() => setShown(true)} onInfo={(i) => setAbove(i.above)}
                       onPick={(p) => setPick(p && p.kind === 'unit' && status[p.unitNumber] === 'free' ? p : null)} />
                     <RefitOnExit walking={walk.walking} />
                   </Bounds>
                 </Suspense>
+                {siteUrl && above && <Suspense fallback={null}><SiteLayer url={siteUrl} around={above} bg={back.bg} /></Suspense>}
                 {!walk.walking && <OrbitControls makeDefault />}
                 <Picture night={night} walking={walk.walking} />
               </Stage>
@@ -143,15 +150,16 @@ export function Visitor({ token }: { token: string | null }) {
               {o.model.geometrySource === 'rough' && <span className="badge approx">Approximate 3D</span>}</div>}
             {!walk.walking && (
               <div className="v-tools">
-                <button onClick={walk.home} title="See the mall as you would in person: start at the main door and tap the floor to walk">Walk inside</button>
-                <button className="secondary" onClick={() => setNight(!night)} aria-pressed={night}>{night ? 'Day' : 'Night'}</button>
+                <button className="ico" onClick={walk.home} title="See the mall as you would in person: start at the main door and tap the floor to walk"><Icon name="walk" size={16} />Walk inside</button>
+                <button className="ico secondary" onClick={() => setNight(!night)} aria-pressed={night}><Icon name={night ? 'sun' : 'moon'} size={15} />{night ? 'Day' : 'Night'}</button>
               </div>
             )}
+            {siteUrl && !walk.walking && <MapBy />}
             {walk.walking && <>
               <LiftStrip floors={o.floors} current={walk.floor} onLift={walk.lift} />
               <WalkPanel floorName={o.floors.find((f) => f.floorKey === walk.floor)?.name} unit={walk.unit} night={night} onNight={() => setNight(!night)}
                 onHome={walk.home} onStop={walk.stop} fullScreenOf={stageRef}>
-                {walk.open && walk.floor && <ShownAs unit={walk.open} floorKey={walk.floor} stored={shops[walk.open]} tried={walk.tried[walk.open]} onTry={walk.show} />}
+                {walk.open && walk.floor && <ShownAs unit={walk.open} floorKey={walk.floor} stored={shops[walk.open]} tried={walk.tried[walk.open]} example={walk.example} onTry={walk.show} />}
                 {inPerson}</WalkPanel>
               <ModelCredits />
             </>}
@@ -164,7 +172,7 @@ export function Visitor({ token }: { token: string | null }) {
               {sel ? (
                 <div className="v-sel">
                   <h3>Shop {sel.unitNumber} <span className="badge b-free">free</span></h3>
-                  <p>{sel.floorName}{sel.sizeM2 ? ` · ${sel.sizeM2} m²` : ''} · <b>{sel.rentWithVat != null ? `${etb(sel.rentWithVat)} / month incl. 15% VAT` : 'Call for price'}</b></p>
+                  <p>{sel.floorName}{sel.sizeM2 ? ` · ${sel.sizeM2} m²` : ''} · <b>{price(sel, ' incl. 15% VAT')}</b></p>
                   {!walk.walking && inPerson}
                 </div>
               ) : <p className="muted v-hint">Tap a green shop in the 3D, or pick one from the list.</p>}

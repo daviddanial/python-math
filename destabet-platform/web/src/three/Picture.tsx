@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Pass, canAddUp, isTouch } from './gpu';
+import { Pace, Pass, canAddUp, isSoftware, isTouch } from './gpu';
 import { rigOf } from './light';
 import type { Bloom } from './bloom';
 
@@ -65,13 +65,9 @@ export function Picture({ night = false, walking = false }: { night?: boolean; w
   const bloom = useRef<Bloom | null>(null);
   const st = useRef({ last: 0, gap: 16, run: 0, coarser: 0, timer: 0, raf: 0, wobbled: false });
   const refiner = useMemo(() => (canAddUp(gl) ? new Refiner(gl) : null), [gl]);
-  const passes = isTouch() ? 8 : 16;
+  const pace = useMemo(() => new Pace(gl), [gl]);
+  const passes = useMemo(() => (isTouch() || isSoftware(gl) ? 8 : 16), [gl]);
 
-  useLayoutEffect(() => {   // consistent filmic tone mapping so bright aluminium/white panels keep real texture detail without clipping
-    gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = night ? 1.0 : 0.92;
-    invalidate();
-  }, [gl, night, invalidate]);
   useEffect(() => {   // the glow round the lights is a download of its own, for the night only
     if (!night) return;
     let on = true;
@@ -90,15 +86,18 @@ export function Picture({ night = false, walking = false }: { night?: boolean; w
     ratio(latest.current.dpr);
     if (!refiner) { latest.current.draw(); return; }
     refiner.start();
-    let left = passes, t = performance.now(), slow = 0;
+    pace.forget();
+    let left = passes, slow = 0;
     const next = () => {
-      const rig = rigOf(scene), now = performance.now();
-      if (now - t > 120 && ++slow > 1) left = Math.min(left, 2);   // a slow device: fewer passes
-      t = now;
+      s.raf = requestAnimationFrame(next);
+      if (!pace.done()) return;   // the last pass is still being drawn
+      if (pace.took > 120 && ++slow > 1) left = Math.min(left, 2);   // a slow device: fewer passes
+      if (left <= 0) { cancelAnimationFrame(s.raf); gl.domElement.dataset.still = '1'; return; }   // finished: nothing more is drawn (the tests wait for this)
+      const rig = rigOf(scene);
       if (rig) { rig.wobble(left); s.wobbled = true; }
       refiner.pass(camera, latest.current.draw);
-      if (--left > 0) s.raf = requestAnimationFrame(next);
-      else gl.domElement.dataset.still = '1';   // finished: nothing more is drawn (the tests wait for this)
+      left--;
+      pace.given();
     };
     next();
   };
@@ -121,6 +120,6 @@ export function Picture({ night = false, walking = false }: { night?: boolean; w
     s.timer = window.setTimeout(refine, REST);
   }, 1);
 
-  useEffect(() => () => { const s = st.current; clearTimeout(s.timer); cancelAnimationFrame(s.raf); refiner?.dispose(); }, [refiner]);
+  useEffect(() => () => { const s = st.current; clearTimeout(s.timer); cancelAnimationFrame(s.raf); pace.forget(); refiner?.dispose(); }, [refiner, pace]);
   return null;
 }
