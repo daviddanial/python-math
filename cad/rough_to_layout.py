@@ -34,6 +34,14 @@ FACINGS = ("south", "north", "east", "west")
 
 SIDES = ("front", "back", "tip")   # outline runs with their own facade line (see cmd_build)
 
+
+def level(key):
+    """ground 0, "1" 1 ..., "b1" -1 (the first floor below the street)."""
+    k = str(key).lower()
+    m = re.fullmatch(r"(b?)(\d{1,2})", k)
+    return 0 if k == "ground" or not m else -int(m[2]) if m[1] else int(m[2])
+
+
 def cmd_init(a):
     """Starter spec listing every DB unit (with its DB size). --template keeps the building settings of an earlier
     spec (footprint/outline, corridor, heights, photos, per-floor overrides) and only refreshes floors and units."""
@@ -51,7 +59,7 @@ def cmd_init(a):
     ]
     if tpl:
         lines.append(f"# building settings copied from {a.template}")
-        settings = {k: v for k, v in tpl.items() if k not in ("building", "floors")}
+        settings = {k: v for k, v in tpl.items() if k not in ("building", "floors", "left_out")}
         lines += yaml.safe_dump(settings, sort_keys=False, default_flow_style=None, width=140).rstrip().split("\n")
         lines.append("")
     else:
@@ -72,30 +80,46 @@ def cmd_init(a):
         ]
     tpl_floors = {str(f.get("key")): f for f in (tpl or {}).get("floors") or []}
     tpl_units = {str(norm_unit(u)["number"]): norm_unit(u) for f in tpl_floors.values() for u in f.get("units") or []}
+    all_units = {u for f in api["floors"] for u in f["units"]}
+    left_out = {}
     lines.append("floors:")
-    for f in api["floors"]:
+    for f in sorted(api["floors"], key=lambda f: level(f["floorKey"])):
         fk = f["floorKey"]
         lines.append(f"  - key: \"{fk}\"")
         lines.append(f"    name: \"{f.get('name', fk)}\"")
         for key, val in (tpl_floors.get(fk) or {}).items():   # keep per-floor overrides from the template
             if key not in ("key", "name", "units"):
                 lines.append(f"    {key}: {json.dumps(val)}")
-        if not f["units"]:
+        # a shop that goes on on this floor (part_of) is no unit of its own: it comes from the template, not from the database
+        parts = [norm_unit(u) for u in (tpl_floors.get(fk) or {}).get("units") or [] if isinstance(u, dict) and u.get("part_of")]
+        for p in [p for p in parts if str(p["part_of"]).upper() not in all_units]:
+            print(f"note: floor {fk}: {p['number']} left out, it is part of {p['part_of']}, which is not in the database")
+            parts.remove(p)
+        if not f["units"] and not parts:
             lines.append("    units: []")
             continue
         lines.append("    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back")
         sizes = f.get("unitSizes") or {}
-        for u in f["units"]:
+        fixed = any(isinstance(u, dict) and u.get("x_m") for u in (tpl_floors.get(fk) or {}).get("units") or [])
+        for u in f["units"] + [p["number"] for p in parts if p["number"] not in f["units"]]:
             entry = {"number": u}
             if u in tpl_units:
                 entry.update({k: v for k, v in tpl_units[u].items() if k != "number"})
+            elif fixed:   # this floor's walls are drawn in the template: a unit it does not know has no room of its own
+                left_out[u] = fk
+                continue
             elif sizes.get(u):
                 entry["area_m2"] = float(sizes[u])
-            lines.append("      - " + json.dumps(entry, ensure_ascii=False).replace('"number"', "number").replace('"area_m2"', "area_m2")
-                         .replace('"width_m"', "width_m").replace('"side"', "side"))
+            lines.append("      - " + re.sub(r'"([a-z_0-9]+)":', r"\1:", json.dumps(entry, ensure_ascii=False)))
+    if left_out:
+        lines += ["", "# units that are still in the app but have no room in this plan (joined to a neighbour, or new): not in the 3D model.",
+                  "# Take them out of the app, or give them their place (x_m) in the template, and make this file again.",
+                  "left_out: " + json.dumps(left_out)]
+        print(f"WARNING: {len(left_out)} unit(s) of the app have no place in this plan and will NOT be in the 3D model: "
+              + ", ".join(f"{u} (floor {k})" for u, k in left_out.items()))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {out} with {sum(len(f['units']) for f in api['floors'])} units — now check order and sizes")
+    print(f"wrote {out} with {len(all_units) - len(left_out)} units — now check order and sizes")
 
 
 # ---------------------------------------------------------------- build --------------------------------------
@@ -151,6 +175,17 @@ def norm_unit(u):
     return u
 
 
+def split_like(f, places, warnings):
+    """Floor option `split_like: "2"`: the same walls as that floor. The units here, in the order of their list, take the
+    places of the units there: the front row from left to right, then the back row."""
+    units = [norm_unit(u) for u in f.get("units") or []]
+    if not places or len(units) != len(places):
+        warnings.append(f"floor {f['key']}: split_like {f['split_like']}: " + (f"it has {len(units)} units and that floor has {len(places)}" if places else "there is no such floor")
+                        + ", so it is divided by the sizes of its own units")
+        return f
+    return {**f, "units": [{**u, "side": ("front", "back")[row], "x_m": [x0, x1]} for u, (row, x0, x1) in zip(units, places)]}
+
+
 def place_floor(f, spec, errors, warnings):
     fp = {**spec["footprint"], **(f.get("footprint") or {})}
     k = str(f["key"])
@@ -204,6 +239,7 @@ def place_floor(f, spec, errors, warnings):
         else:
             void = box(x0, ym - a / 2, x1, ym + a / 2).intersection(outline)
         common = [g for c0 in common for g in pieces(c0.difference(void))]
+    openings = [{"kind": "stair", "polygon": box(*st_["box"]), "stair": st_["id"]} for st_ in f.get("_stairs_up_here", [])]
     # main entrance (spec `entrance:`): an alley through the street-side row of shops, from the shop fronts to the
     # hall. It is common area (no unit); the shops of that row are made narrower, not fewer.
     gap, alley = None, None
@@ -229,6 +265,13 @@ def place_floor(f, spec, errors, warnings):
             return None
         alley = max(a_parts, key=lambda g: g.area)
         common.append(alley)
+        # the hall behind the door is two floors high: upstairs the slab stops here (hall_to_y_m), with a balustrade
+        if ent.get("hall_to_y_m") is not None and k != str(ent.get("floors", ["ground"])[0]):
+            hall = max(pieces(box(gap[0], oy - 1.0, gap[1], float(ent["hall_to_y_m"])).intersection(outline)), key=lambda g: g.area, default=None)
+            if hall is None or alley.difference(hall).area < 1:
+                errors.append(f"floor {k}: entrance.hall_to_y_m {ent['hall_to_y_m']} must lie between the front and the back of the entrance")
+                return None
+            openings.append({"kind": "hall", "polygon": hall})
     units = [norm_unit(u) for u in (f.get("units") or [])]
     for u in units:
         if not UNIT_RE.match(u["number"]):
@@ -239,6 +282,15 @@ def place_floor(f, spec, errors, warnings):
                 u.pop(key)
         if u.get("side") not in (None, "front", "back"):
             errors.append(f"floor {k}: unit {u['number']}: side must be front or back")
+        if u.get("x_m") is not None:
+            r = u["x_m"]
+            if not (isinstance(r, list) and len(r) == 2 and all(v is None or isinstance(v, (int, float)) for v in r)):
+                errors.append(f"floor {k}: unit {u['number']}: x_m is [from, to] in metres along the street; null = to the end of the floor")
+                u.pop("x_m")
+            else:
+                u["x_m"] = [float(ox - 1 if r[0] is None else r[0]), float(ox + W + 1 if r[1] is None else r[1])]
+                if u["x_m"][1] - u["x_m"][0] < 1.5:
+                    errors.append(f"floor {k}: unit {u['number']}: x_m {r} is less than 1.5 m wide")
     # --- 1. which row (front/back of the corridor) each unit goes in: explicit `side`, else balance by size
     def size_hint(u, d):
         if u.get("area_m2"):
@@ -267,11 +319,48 @@ def place_floor(f, spec, errors, warnings):
     # --- 2. widths along each row. Real sizes are kept when they fit; spare length becomes common area (grey)
     #        unless `stretch: true`; sizes that do not fit are scaled down with a warning.
     stretch = bool(f.get("stretch", spec.get("stretch", False)))
-    out_units = []
+    out_units, places = [], []
+
+    def add_unit(u, parts):
+        n = u["number"]
+        if len(parts) > 1:
+            warnings.append(f"floor {k}: unit {n} is cut in two by the outline: only the larger part is drawn")
+        poly = max(parts, key=lambda p: p.area)
+        places.append((ri, *poly.bounds[::2]))   # its row and from where to where along the street
+        inset = poly.buffer(-0.08, join_style="mitre")
+        if inset.is_empty or not isinstance(inset, Polygon):
+            inset = poly
+        out_units.append({
+            "number": n,
+            "polygon": ring(poly),
+            "polygon_inset": ring(inset),
+            "area_m2": round(poly.area, 2),
+            **({"requested_area_m2": float(u["area_m2"])} if u.get("area_m2") else {}),
+            **({"part_of": str(u["part_of"]).strip().upper()} if u.get("part_of") else {}),   # a shop that goes on on this floor
+            **({"use": str(u["use"])} if u.get("use") else {}),                          # how its front looks (blender/facade_kit.py)
+        })
     for ri, (y0, y1) in enumerate(rows):
         d = y1 - y0
         row = [u for u in units if row_of[u["number"]] == ri]
         if not row:
+            continue
+        if any(u.get("x_m") for u in row):   # cut exactly where the plan says; what is left between them is common area
+            left = [box(ox - 1, oy + y0, ox + W + 1, oy + y1).intersection(outline)]
+            if gap and ri == 0:
+                left = [p for q in left for p in pieces(q.difference(alley.buffer(1e-6)), 0.5)]
+            for u in row:
+                if not u.get("x_m"):
+                    errors.append(f"floor {k}: unit {u['number']} has no place: the other units there have theirs in the plan (x_m: [from, to]); "
+                                  "give it one too, or take the unit out of the app when it was joined to its neighbour")
+                    continue
+                want = box(u["x_m"][0], oy + y0, u["x_m"][1], oy + y1).intersection(outline)
+                got = [p for q in left for p in pieces(q.intersection(want), 0.5)]
+                if not got or sum(p.area for p in got) < want.area - 0.5:
+                    errors.append(f"floor {k}: unit {u['number']} ({u['x_m'][0]:.2f} to {u['x_m'][1]:.2f} m) overlaps another unit or the entrance, or lies outside the floor")
+                    continue
+                add_unit(u, got)
+                left = [p for q in left for p in pieces(q.difference(box(u["x_m"][0], oy + y0 - 1, u["x_m"][1], oy + y1 + 1)), 0.5)]
+            common.extend(left)
             continue
         # usable length of this row: where its middle line is inside the outline (a curved or cut front
         # makes the front row shorter than the bounding box, so units are spread over that length only)
@@ -345,23 +434,18 @@ def place_floor(f, spec, errors, warnings):
             if not parts:
                 errors.append(f"floor {k}: unit {n} falls outside the building outline: list it in another order, or make it smaller")
                 continue
-            if len(parts) > 1:
-                warnings.append(f"floor {k}: unit {n} is cut in two by the outline: only the larger part is drawn")
-            poly = max(parts, key=lambda p: p.area)
-            inset = poly.buffer(-0.08, join_style="mitre")
-            if inset.is_empty or not isinstance(inset, Polygon):
-                inset = poly
-            out_units.append({
-                "number": n,
-                "polygon": ring(poly),
-                "polygon_inset": ring(inset),
-                "area_m2": round(poly.area, 2),
-                **({"requested_area_m2": float(u["area_m2"])} if u.get("area_m2") else {}),
-            })
+            add_unit(u, parts)
         if ox + W - (rx0 + end) > 0.3:   # spare length at the end of the row: stairs, toilets, storage... shown as common area
             common.extend(pieces(box(rx0 + end, oy + y0, ox + W, oy + y1).intersection(outline), 0.5))
     common = [p for c0 in common for p in pieces(c0.intersection(outline), 0.5)]
-    slabs = pieces(outline.difference(void)) if void is not None and not void.is_empty else [outline]
+    floor_ = outline.difference(void) if void is not None and not void.is_empty else outline
+    for o in openings:
+        if not outline.contains(o["polygon"].buffer(-0.01)):
+            errors.append(f"floor {k}: the opening for {o.get('stair', 'the hall')} does not fit in the floor")
+            return None
+        floor_ = floor_.difference(o["polygon"])
+        common = [p for c0 in common for p in pieces(c0.difference(o["polygon"]), 0.05)]
+    slabs = pieces(floor_)
     return {
         "key": k, "name": f.get("name", k), "elevation_m": None,
         "footprint": ring(outline),
@@ -369,7 +453,9 @@ def place_floor(f, spec, errors, warnings):
         "shell": ring(outline.buffer(0.15, join_style="mitre")),
         "units": sorted(out_units, key=lambda u: u["number"]),
         "common": [ring(p) for p in common],
+        "_places": sorted(places),
         **({"atrium_void": ring(void)} if void is not None and isinstance(void, Polygon) and not void.is_empty else {}),
+        **({"openings": [{**o, "polygon": ring(o["polygon"])} for o in openings]} if openings else {}),
         **({"entrance": {"alley": ring(alley), "centre_x_m": round((gap[0] + gap[1]) / 2, 3),
                          "width_m": round(gap[1] - gap[0], 3)}} if alley is not None else {}),
     }
@@ -443,7 +529,7 @@ def prepare_photo(p, spec_dir, out_dir, face_w, face_h, errors):
 def massing(floors, ftf):
     """Outer shell as stacked blocks: consecutive floors with the same outline share one block (podium, tower...).
     Each block gets a roof where nothing stands on it (the podium roof around a tower, the tower top)."""
-    order = sorted(floors, key=lambda f: f["elevation_m"])
+    order = sorted((f for f in floors if f["elevation_m"] > -0.01), key=lambda f: f["elevation_m"])   # nothing underground
     blocks = []
     for f in order:
         if blocks and blocks[-1]["footprint"] == f["footprint"]:
@@ -467,7 +553,7 @@ def massing(floors, ftf):
 def photo_region(p, floors, by_key, segments, ftf, errors):
     """Where a facade photo goes: floors from_floor..up_to_floor (default: the lowest block, e.g. the podium),
     on the face of from_floor's outline, optionally limited along the face by range_m."""
-    lo = by_key.get(str(p["from_floor"])) if p.get("from_floor") is not None else min(floors, key=lambda f: f["elevation_m"])
+    lo = by_key.get(str(p["from_floor"])) if p.get("from_floor") is not None else min((f for f in floors if f["elevation_m"] > -0.01), key=lambda f: f["elevation_m"])
     if p.get("up_to_floor") is not None:
         hi = by_key.get(str(p["up_to_floor"]))
         z1 = hi["elevation_m"] + ftf if hi else None
@@ -488,6 +574,39 @@ def photo_region(p, floors, by_key, segments, ftf, errors):
             errors.append(f"facade photo {p.get('file')}: range_m {p['range_m']} is outside the building")
             return None
     return {"bbox": [round(v, 4) for v in (minx, miny, maxx, maxy)], "z0": round(lo["elevation_m"], 4), "z1": round(z1, 4)}
+
+
+def stairs_of(spec, elev, errors):
+    """The stairs inside the building (spec `stairs:`): where they stand and which slabs they go through.
+      {id: main, from: b1, to: "4", x_m: [17.5, 21.4], y_m: [16.2, 19.1], turns: true, first: left}     two flights a floor
+      {id: G01, unit: G01, from: ground, to: "1", x_m: [8.5, 9.8], y_m: [15, 21], first: back}            one straight flight
+    `first` = the way one walks at the start: left/right along the street, front/back across the building. The rest of the
+    box at the foot and the head is floor. Blender builds them (blender/interior_kit.py), the walk goes up and down them."""
+    out = []
+    keys = sorted(elev, key=lambda k: elev[k])
+    for s in spec.get("stairs") or []:
+        sid = str(s.get("id", f"S{len(out) + 1}"))
+        try:
+            (x0, x1), (y0, y1) = map(float, s["x_m"]), map(float, s["y_m"])
+            lo, hi, first = str(s["from"]), str(s["to"]), str(s["first"])
+        except (KeyError, TypeError, ValueError):
+            errors.append(f"stairs {sid}: needs from, to (floor keys), x_m: [from, to], y_m: [from, to], first: left|right|front|back")
+            continue
+        if lo not in elev or hi not in elev or elev[lo] >= elev[hi]:
+            errors.append(f"stairs {sid}: from {lo} to {hi}: both must be floors of the plan, the lower one first")
+            continue
+        if first not in ("left", "right", "front", "back"):
+            errors.append(f"stairs {sid}: first must be left, right, front or back")
+            continue
+        run, wide = (x1 - x0, y1 - y0) if first in ("left", "right") else (y1 - y0, x1 - x0)
+        turns = bool(s.get("turns", False))
+        if run < (3.4 if turns else 4.5) or wide < (2.0 if turns else 0.9):
+            errors.append(f"stairs {sid}: {run:.1f} x {wide:.1f} m is too small for {'two flights' if turns else 'a straight flight'}")
+            continue
+        through = keys[keys.index(lo) + 1:keys.index(hi) + 1]
+        out.append({"id": sid, "from": lo, "to": hi, "floors": [lo, *through], "through": through, "box": [x0, y0, x1, y1], "first": first,
+                    "turns": turns, **({"unit": str(s["unit"]).strip().upper()} if s.get("unit") else {})})
+    return out
 
 
 def cmd_build(a):
@@ -519,27 +638,42 @@ def cmd_build(a):
         curve = smooth_path(path, 0.5) if fr.get("smooth") else path
         spec["footprint"] = {**spec["footprint"], "outline": [list(q) for q in out[:at] + curve + out[at + n:]]}
         spec[f"_{side}_line"] = LineString(curve)
-    for i, f in enumerate(spec["floors"]):
-        # an open atrium (corridor.atrium_m) is a hole in every floor except the lowest one listed, unless `atrium:` says otherwise
-        f = {**f, "_atrium": bool(f.get("atrium", i > 0))}
+    spec["floors"] = sorted(spec["floors"], key=lambda f: level(f["key"]))
+    below = sum(level(f["key"]) < 0 for f in spec["floors"])   # floors under the street: b1 is one storey down
+    elev = {str(f["key"]): float(f.get("elevation_m", (i - below) * ftf)) for i, f in enumerate(spec["floors"])}
+    stairs = stairs_of(spec, elev, errors)
+    places = {}
+    for i, f in sorted(enumerate(spec["floors"]), key=lambda t: "split_like" in t[1]):   # what is divided like another floor: after that one
+        # an open atrium (corridor.atrium_m) is a hole in every floor except the lowest one above ground, unless `atrium:` says otherwise
+        f = {**f, "_atrium": bool(f.get("atrium", i > below)), "_stairs_up_here": [s for s in stairs if str(f["key"]) in s["through"]]}
         ent = spec.get("entrance") or {}
         if ent and str(f["key"]) in [str(x) for x in ent.get("floors", ["ground"])]:
             f["_entrance"] = ent
+        if f.get("split_like") is not None:
+            f = split_like(f, places.get(str(f["split_like"])), warnings)
         fl = place_floor(f, spec, errors, warnings)
         if fl is None:
             continue
-        fl["elevation_m"] = float(f.get("elevation_m", i * ftf))
+        places[fl["key"]] = fl.pop("_places")
+        fl["elevation_m"] = elev[fl["key"]]
         for u in fl["units"]:
             if u["number"] in seen:
                 errors.append(f"unit {u['number']} is listed on floor {seen[u['number']]} and floor {fl['key']}")
             seen[u["number"]] = fl["key"]
         floors.append(fl)
+    floors.sort(key=lambda f: level(f["key"]))
+    for f in floors:   # a shop on more than one floor: the parts belong to a unit that is really there
+        for u in f["units"]:
+            if u.get("part_of") and (u["part_of"] not in seen or u["part_of"] == u["number"]):
+                errors.append(f"floor {f['key']}: {u['number']} is part_of {u['part_of']}, which is not in the plan")
     if a.expect:
         exp = json.loads(Path(a.expect).read_text(encoding="utf-8"))
         db = {(f["floorKey"], u) for f in exp["floors"] for u in f["units"]}
-        got = {(f["key"], u["number"]) for f in floors for u in f["units"]}
+        got = {(f["key"], u["number"]) for f in floors for u in f["units"] if not u.get("part_of")}
+        out_ = {str(u): str(k) for u, k in (spec.get("left_out") or {}).items()}
         for fk, u in sorted(db - got):
-            errors.append(f"unit {u} (floor {fk}) is in the database but not in the spec")
+            if out_.get(u) != fk:
+                errors.append(f"unit {u} (floor {fk}) is in the database but not in the spec")
         for fk, u in sorted(got - db):
             errors.append(f"unit {u} (floor {fk}) is in the spec but not in the database (or on another floor)")
     out_path = Path(a.out_json)
@@ -565,11 +699,14 @@ def cmd_build(a):
         "building": spec["building"], "schema_version": 1, "geometry_source": "rough",
         "floor_to_floor_m": ftf, "slab_thickness_m": float(spec.get("slab_thickness_m", 0.25)),
         "unit_height_m": float(spec.get("unit_height_m", 3.0)), "floors": floors, "facade_photos": photos,
-        "shell_segments": segments, "roofs": roofs,
+        "shell_segments": segments, "roofs": roofs, **({"stairs": stairs} if stairs else {}),
+        **({"left_out": sorted(str(u) for u in spec["left_out"])} if spec.get("left_out") else {}),
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(layout, indent=1), encoding="utf-8")
-    print(f"OK (approximate layout): {len(seen)} units on {len(floors)} floors, {len(photos)} facade photo(s) -> {out_path}")
+    n_parts = sum(1 for f in floors for u in f["units"] if u.get("part_of"))
+    print(f"OK (approximate layout): {len(seen) - n_parts} units on {len(floors)} floors"
+          + (f" ({n_parts} of them on two floors)" if n_parts else "") + f", {len(stairs)} stairs, {len(photos)} facade photo(s) -> {out_path}")
 
 
 def main():

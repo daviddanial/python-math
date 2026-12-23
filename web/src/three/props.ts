@@ -271,6 +271,50 @@ export const spot = once((m) => {
   m.use(COAL).box(0, -0.03, 0, 0.05, 0.03, 0.09, 0.006).tube([[0, -0.03, 0], [0, -0.09, 0]], 0.008, 6);
   m.at([0, -0.13, 0.02], [0.75, 0, 0], () => { m.at([0, 0, -0.07], [Math.PI / 2, 0, 0], () => { m.use(LACQUER).turn([[0, 0], [0.036, 0], [0.042, 0.01], [0.042, 0.15], [0.038, 0.15]], 14).use(LIGHT).turn([[0.038, 0.142], [0, 0.14]], 14); }); });
 });
+// ---------- a large restaurant
+export const bench = once((m) => {   // for two; its high back hides the next one
+  m.use(COAL).box(0, 0, 0, 1.08, 0.12, 0.4); m.use(HIDE).box(0, 0.12, 0.02, 1.14, 0.2, 0.46, 0.02).box(0, 0.32, 0.04, 1.12, 0.13, 0.48, 0.055);
+  m.at([0, 0.4, -0.17], [-0.1, 0, 0], () => { for (const x of [-0.28, 0.28]) m.box(x, 0, 0, 0.545, 0.56, 0.1, 0.045); });
+  m.use(WALNUT).box(0, 0, -0.265, 1.18, 1.08, 0.035, 0.008);
+});
+export const longTable = once((m) => { m.use(LACQUER).box(0, 0.72, 0, 1.14, 0.035, 0.66, 0.014); m.use(BLACK).box(0, 0, 0, 0.5, 0.02, 0.5, 0.008).box(0, 0.02, 0, 0.07, 0.7, 0.07); });
+export const kiosk = once((m) => {   // a tall screen to order at, its pictures come from three/shops.ts
+  m.use(COAL).box(0, 0, 0, 0.52, 0.025, 0.4, 0.01).box(0, 0.025, -0.03, 0.3, 0.7, 0.08, 0.01); m.use(LACQUER).box(0, 0.62, 0, 0.6, 1.3, 0.1, 0.03);
+  m.use(stuff('#f7f3ea', 0.3, { glow: 0.8 })).box(0, 0.87, 0.051, 0.52, 1.0, 0.004); m.use(BLACK).box(0, 0.67, 0.058, 0.12, 0.14, 0.03, 0.006);
+});
+export const slide = once((m) => {   // for the children: steps up, a small tower with a roof, the way down
+  const post = stuff('#2f7a5b', 0.4), red = stuff('#c2352b', 0.42), sun = stuff('#e9b13a', 0.42), blue = stuff('#2f6fb0', 0.42);
+  m.use(post); for (const x of [-0.42, 0.42]) for (const z of [-0.42, 0.42]) m.tube([[x - 0.7, 0, z], [x - 0.7, 1.95, z]], 0.035, 8);
+  m.use(sun).box(-0.7, 0.92, 0, 0.92, 0.06, 0.92, 0.02); m.use(blue); for (const z of [-0.42, 0.42]) m.box(-0.7, 1.0, z, 0.78, 0.5, 0.03, 0.012);
+  m.use(red).skin([[-1.24, 1.93], [-0.7, 2.36], [-0.16, 1.93]].map(([x, y]) => [-0.56, 0, 0.56].map((z): P3 => [x, y, z])), false);
+  m.use(sun); for (let k = 0; k < 4; k++) m.box(-1.3 - (3 - k) * 0.16, 0.18 + k * 0.2, 0, 0.18, 0.04, 0.6, 0.012); m.use(blue); for (const z of [-0.32, 0.32]) m.at([-1.92, 0.02, z], [0, 0, -0.67], () => { m.box(0, 0, 0, 0.06, 1.15, 0.05, 0.015); });
+  const run = [[-0.24, 0.97], [0.05, 0.9], [0.5, 0.56], [0.95, 0.26], [1.3, 0.16], [1.55, 0.16]];
+  m.use(red).skin(run.map(([x, y]) => [[-0.33, 0.2], [-0.29, 0.03], [-0.2, 0], [0.2, 0], [0.29, 0.03], [0.33, 0.2]].map(([z, h]): P3 => [x, y + h, z])), false); m.box(1.42, 0, 0, 0.1, 0.15, 0.4);
+});
+
+// ---------- store rooms
+/** A carton. It is 1 x 1 x 1 and gets its size when it is put down: its colour first, its tape second. */
+export const carton = once((m) => { m.use(CLOTH).box(0, 0, 0, 1, 1, 1); m.use(CLOTH2).box(0, 0.7, 0, 0.12, 0.304, 1.008); m.use(PAPER).box(0.25, 0.18, 0.502, 0.32, 0.26, 0.004); });
+export const crate = once((m) => {   // of plastic, open above
+  m.use(LACQUER).box(0, 0, 0, 0.56, 0.02, 0.38);
+  for (const s of [-1, 1]) m.box(s * 0.27, 0.02, 0, 0.02, 0.27, 0.38).box(0, 0.02, s * 0.18, 0.52, 0.27, 0.02).box(s * 0.275, 0.25, 0, 0.03, 0.04, 0.4).box(0, 0.25, s * 0.185, 0.56, 0.04, 0.03);
+  m.use(BLACK); for (const s of [-1, 1]) m.box(s * 0.28, 0.16, 0, 0.004, 0.05, 0.14);
+});
+export const sack = once((m) => { m.use(CLOTH).sew([[0, 0.3, 0.17], [0.03, 0.36, 0.22], [0.09, 0.375, 0.235], [0.14, 0.34, 0.2], [0.165, 0.24, 0.12]], 14); m.use(CLOTH2); for (const s of [-1, 1]) m.box(s * 0.385, 0.07, 0, 0.07, 0.03, 0.26, 0.012); });
+export const pallet = once((m) => { m.use(stuff('#b08a5a', 0.06)); for (const z of [-0.35, 0, 0.35]) m.box(0, 0, z, 1.0, 0.1, 0.09); for (let k = 0; k < 6; k++) m.box(-0.44 + k * 0.176, 0.1, 0, 0.12, 0.022, 0.8); });
+export const handTruck = once((m) => {
+  m.at([0, 0.09, 0], [-0.24, 0, 0], () => {
+    m.use(LACQUER).tube([[-0.2, 0, 0], [-0.2, 1.05, 0], [-0.14, 1.18, -0.06], [0.14, 1.18, -0.06], [0.2, 1.05, 0], [0.2, 0, 0]], 0.015, 8); for (const y of [0.3, 0.6, 0.9]) m.tube([[-0.2, y, 0], [0.2, y, 0]], 0.012, 6);
+    m.use(STEEL).box(0, -0.05, 0.11, 0.42, 0.014, 0.24);
+  });
+  for (const x of [-0.25, 0.25]) m.at([x, 0.12, -0.08], [0, 0, Math.PI / 2], () => { m.use(COAL).turn([[0, -0.026], [0.1, -0.026], [0.12, -0.014], [0.12, 0.014], [0.1, 0.026], [0, 0.026]], 16); m.use(STEEL).turn([[0, -0.03], [0.045, -0.03], [0.045, 0.03], [0, 0.03]], 12); });
+});
+export const ladder = once((m) => {
+  m.at([0, 0, 0.34], [-0.2, 0, 0], () => { m.use(STEEL); for (const x of [-0.21, 0.21]) m.box(x, 0, 0, 0.028, 1.72, 0.06); for (let k = 1; k < 6; k++) m.box(0, k * 0.28, 0.01, 0.4, 0.022, 0.1); });
+  m.at([0, 0, -0.36], [0.2, 0, 0], () => { m.use(STEEL); for (const x of [-0.18, 0.18]) m.box(x, 0, 0, 0.026, 1.7, 0.03); for (const y of [0.4, 1.0]) m.box(0, y, 0, 0.36, 0.03, 0.02); });
+  m.use(LACQUER).box(0, 1.68, 0, 0.46, 0.05, 0.2, 0.015);
+});
+
 // ---------- small things for tables and shelves
 export const vase = once((m) => { m.use(LACQUER).turn([[0, 0], [0.034, 0], [0.05, 0.03], [0.052, 0.075], [0.03, 0.13], [0.034, 0.15], [0.029, 0.15], [0.024, 0.13], [0, 0.12]], 14); });
 export const towels = once((m) => { m.use(CLOTH); for (let k = 0; k < 6; k++) m.at([-0.1 + (k % 3) * 0.1 + (k > 2 ? 0.05 : 0), 0.047 + (k > 2 ? 0.085 : 0), 0], [Math.PI / 2, 0, 0], () => { if (k < 5) m.turn([[0, -0.11], [0.04, -0.11], [0.047, -0.1], [0.047, 0.1], [0.04, 0.11], [0, 0.11]], 10); }); });

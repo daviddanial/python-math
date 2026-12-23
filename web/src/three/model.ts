@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { patchCorridor, setVisit } from './indoors';
 import { lampsIn } from './light';
-import { FloorPlan, Rooms, type Room, type RoomLook, type Solid } from './rooms';
+import type { Ring } from './ground';
+import { FloorPlan, Rooms, type Room, type RoomLook, type Solid, type Stair } from './rooms';
 import { Layered, PICK_LAYER, UnitBatch, mergeByMaterial, mergeEdges, partsOf, solid, type Part } from './batch';
 import { floorOrder } from './floors';
 
@@ -42,6 +43,23 @@ export interface Piece { meshes: THREE.Mesh[]; floorKey: string; box: THREE.Box3
 
 const ALWAYS = -1e6;   // things that belong to no floor stay when the building is cut
 
+/** Something a piece of the model says about itself (glTF extras): itself, or the group it belongs to. */
+const extra = (o: THREE.Object3D | null, name: string): unknown => { for (let n = o; n; n = n.parent) if (n.userData?.[name] !== undefined) return n.userData[name]; return undefined; };
+/** The middle of every door in a shop window: its two pull handles are close together, the next door's are not. */
+function doorsAt(steel: THREE.Mesh[], toRoot: THREE.Matrix4) {
+  const doors: THREE.Box3[] = [], v = new THREE.Vector3(), c = new THREE.Vector3(), m = new THREE.Matrix4();
+  for (const s of steel) {
+    const P = s.geometry.getAttribute('position');
+    m.multiplyMatrices(toRoot, s.matrixWorld);
+    for (let i = 0; i < P.count; i++) {
+      v.fromBufferAttribute(P, i).applyMatrix4(m);
+      const near = doors.find((d) => { d.getCenter(c); return Math.hypot(c.x - v.x, c.z - v.z) < 0.8; });
+      if (near) near.expandByPoint(v); else doors.push(new THREE.Box3(v.clone(), v.clone()));
+    }
+  }
+  return doors.map((d) => d.getCenter(new THREE.Vector3()));
+}
+
 /**
  * A loaded building, ready to show: which object is which unit, floor or facade, and the merged copies that are drawn
  * (three/batch.ts). Made once per file and kept with it: the login page and the dashboard share it.
@@ -53,6 +71,14 @@ export class BuildingModel {
   readonly floors = new Map<string, FloorInfo>();     // lowest first
   readonly shells: THREE.Object3D[] = [];             // "Hide facade" hides these
   readonly box: THREE.Box3;                           // the whole building (world)
+  readonly above: THREE.Box3;                         // without what is under the street: what a camera frames
+  readonly partOf = new Map<string, string>();        // a shop on two floors: its piece upstairs → the unit it belongs to
+  readonly uses = new Map<string, string>();          // what the plan says a unit is (three/shopKinds.ts), while nobody has said more
+  readonly fronted = new Set<string>();               // pieces with a real shop front; the others are back rooms and offices
+  readonly stairs: Stair[] = [];
+  readonly opening: Ring[] = [];                      // the ground dug away for an underground floor (three/ground.ts)
+  private keep = new Map<string, number[][]>();       // of a piece: what stands in it already, columns and its stair (x from, z from, x to, z to)
+  private own: { unit: string; mesh: THREE.Mesh }[] = [];   // a shop's own stair: seen while that shop is open
   readonly drawn = new THREE.Group();
   readonly facadeGroup = new THREE.Group();
   readonly facade: Layered<THREE.Mesh>[];
@@ -77,6 +103,14 @@ export class BuildingModel {
       const x = o.userData;
       if (x.facade_kit || x.kind === 'shopfront') this.hasFacade = true;
       if (x.kind === 'building' && x.geometry_source) this.geometrySource = String(x.geometry_source);
+      // the plan's metres (x, y to the back) are this frame's (x, -z)
+      if (typeof x.ground_opening === 'string') this.opening.push(...(JSON.parse(x.ground_opening) as number[][][]).map((r) => r.map(([px, py]): [number, number] => [px, -py])));
+      if (x.kind === 'shopfront' && x.unit_number) this.fronted.add(String(x.unit_number));
+      if (typeof x.path === 'string') {
+        const p = JSON.parse(x.path) as number[];
+        this.stairs.push({ id: String(x.stair), from: String(x.from_floor), to: String(x.to_floor), unit: x.unit ? String(x.unit) : null,
+          path: Array.from({ length: p.length / 3 }, (_, i) => new THREE.Vector3(p[i * 3], p[i * 3 + 2], -p[i * 3 + 1])) });
+      }
       if (x.kind === 'floor') floors.push(o);
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) { if (x.kind === 'shell' || x.kind === 'shopfront' || x.kind === 'sign') this.shells.push(o); return; }
@@ -91,17 +125,22 @@ export class BuildingModel {
         return;
       }
       const see = !/GLASS|Photo/i.test(`${mesh.name} ${mesh.parent?.name ?? ''}`) && !(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some((m) => m.transparent);
-      const unit = pick?.kind === 'unit' && !inInterior(mesh) ? pick : null;
-      if (see) this.edges.push({ part: partsOf(mesh, rank)[0].part, unit: unit?.unitNumber });
+      const unit = pick?.kind === 'unit' && !inInterior(mesh) ? pick : null, owner = inInterior(mesh) ? extra(mesh, 'unit') : undefined;
+      if (see && !owner) this.edges.push({ part: partsOf(mesh, rank)[0].part, unit: unit?.unitNumber });
       if (unit) {
         for (const { part } of partsOf(mesh, rank)) units.push({ unit: unit.unitNumber, part });
         const p = this.pieces.get(unit.unitNumber) ?? { meshes: [], floorKey: unit.floorKey, box: new THREE.Box3() };
         p.meshes.push(mesh); p.box.expandByObject(mesh);
         this.pieces.set(unit.unitNumber, p);
+        const whole = extra(mesh, 'part_of'), use = extra(mesh, 'use'), keep = extra(mesh, 'keep');
+        if (whole) this.partOf.set(unit.unitNumber, String(whole));
+        if (use) this.uses.set(String(whole ?? unit.unitNumber), String(use));
+        if (typeof keep === 'string') this.keep.set(unit.unitNumber, (JSON.parse(keep) as number[][]).map(([x0, y0, x1, y1]) => [x0, -y1, x1, -y0]));
         return;
       }
+      if (owner) { this.own.push({ unit: String(owner), mesh }); mesh.userData.walkIgnore = true; mesh.visible = false; }   // stands in a shop: hidden with it, and the shop itself says where nobody can walk
       if (glass) this.skins.push({ mesh, glass });   // shop windows on the entrance alley
-      if (!pick || inInterior(mesh)) mesh.raycast = () => {};   // railings and columns: a click goes to the unit behind
+      if (inInterior(mesh) ? extra(mesh, 'path') === undefined && !extra(mesh, 'stand') : !pick) mesh.raycast = () => {};   // railings and columns: a click goes to the unit behind; stairs and walks are there to be taken
       const isSlab = /^(SLAB|COMMON)_/.test(mesh.name) || /^(SLAB|COMMON)_/.test(mesh.parent?.name ?? '');
       (inInterior(mesh) ? interior : isSlab ? structure : other).push({ mesh, rank });
     });
@@ -120,6 +159,9 @@ export class BuildingModel {
       this.floors.set(key, { key, obj, rank: floorOrder(key), slabTop: Number.isFinite(slab) ? slab : 0, box,
         top: next ? next.getWorldPosition(new THREE.Vector3()).y : Infinity });
     });
+    const street = [...this.floors.values()].find((f) => f.rank >= 0);
+    this.above = this.box.clone();
+    if (street && floors.length && floorOrder(String(floors[0].userData.floor_key)) < 0) this.above.min.y = Math.max(this.box.min.y, street.obj.getWorldPosition(new THREE.Vector3()).y - 0.05);
 
     this.facade = mergeByMaterial(facade, this.toRoot);
     this.structure = mergeByMaterial(structure, this.toRoot);
@@ -141,6 +183,12 @@ export class BuildingModel {
     this.drawn.add(this.facadeGroup, ...this.inside().map((l) => l.object));
     scene.add(this.drawn);
     this.drawn.updateMatrixWorld(true);
+  }
+
+  /** The stair a piece belongs to. */
+  stairOf(o: THREE.Object3D): Stair | null {
+    const id = extra(o, 'stair'), from = extra(o, 'from_floor');
+    return id === undefined ? null : this.stairs.find((s) => s.id === String(id) && s.from === String(from)) ?? null;
   }
 
   /** Everything that is not the facade. */
@@ -193,25 +241,28 @@ export class BuildingModel {
   /** Doors and rooms of every unit, worked out when first asked for. */
   get rooms(): Rooms {
     if (this.made) return this.made;
-    const handles = new Map<string, THREE.Vector3>(), solids = new Map<string, Solid>();
+    const doors = new Map<string, { street: THREE.Vector3[]; back: THREE.Vector3[] }>(), solids = new Map<string, Solid>();
     this.scene.traverse((o) => {
       if (o.userData.kind !== 'shopfront' || !o.userData.unit_number) return;
-      const unit = String(o.userData.unit_number), steel = new THREE.Box3(), back: THREE.Mesh[] = [], panes: THREE.Mesh[] = [];
+      const unit = String(o.userData.unit_number), steel: THREE.Mesh[] = [], back: THREE.Mesh[] = [], panes: THREE.Mesh[] = [];
       o.traverse((c) => {
         const m = c as THREE.Mesh;
         if (!m.isMesh) return;
         const name = (m.material as THREE.Material).name;
-        if (/STEEL/.test(name)) steel.expandByObject(m);   // the door's pull handles
+        if (/STEEL/.test(name)) steel.push(m);   // the doors' pull handles
         if (/SHOP_INTERIOR/.test(name)) back.push(m);
         if (/SHOP_GLASS/.test(name)) panes.push(m);
       });
       this.shopGlass.set(unit, [...(this.shopGlass.get(unit) ?? []), ...panes]);
       this.behindGlass.set(unit, [...(this.behindGlass.get(unit) ?? []), ...back]);
-      if (!steel.isEmpty() && !handles.has(unit)) handles.set(unit, steel.getCenter(new THREE.Vector3()).applyMatrix4(this.toRoot));
+      const d = doors.get(unit) ?? { street: [], back: [] };
+      d[o.userData.face === 'back' ? 'back' : 'street'].push(...doorsAt(steel, this.toRoot));   // the way in from the street comes first
+      doors.set(unit, d);
     });
     for (const [key, p] of this.pieces) {
-      const m = p.meshes[0];
-      solids.set(key, { key, floorKey: p.floorKey, geometry: m.geometry, matrix: new THREE.Matrix4().multiplyMatrices(this.toRoot, m.matrixWorld), door: handles.get(key) });
+      const m = p.meshes[0], d = doors.get(key), unit = this.partOf.get(key) ?? key;
+      solids.set(key, { key, floorKey: p.floorKey, geometry: m.geometry, matrix: new THREE.Matrix4().multiplyMatrices(this.toRoot, m.matrixWorld),
+        doors: d && [...d.street, ...d.back], keep: this.keep.get(key), stairs: this.stairs.filter((s) => s.unit === unit) });
     }
     return (this.made = new Rooms(solids, this.corridors(), this.skins));
   }
@@ -220,12 +271,13 @@ export class BuildingModel {
   private open: string[] = [];            // pieces shown as a room now
   private room: Room | null = null;
   leaveOut(pieces: Set<string>) { this.off = pieces; this.redraw(); }
-  /** Shows a unit (all its pieces) as a room one can stand in, instead of the one before; no keys = none. Returns what stands in it. */
-  openRoom(keys: string[], look?: RoomLook): Room['solid'] {
+  /** Shows a unit (all its pieces) as a room one can stand in, instead of the one before; no keys = none. Returns what stands
+   *  in it. A shop on two floors has its things on the floor `first`; `openMore` brings those of the other one. */
+  openRoom(keys: string[], look?: RoomLook, first?: string): Room['solid'] {
     this.room?.dispose(); this.room = null; this.open = [];
     if (keys.length && look && this.units) {
       const rooms = this.rooms;
-      this.room = rooms.build(keys, { ...look, street: keys.flatMap((k) => this.shopGlass.get(k) ?? []) });
+      this.room = rooms.build(keys, { ...look, street: keys.flatMap((k) => this.shopGlass.get(k) ?? []) }, first);
       this.open = keys;
       this.drawn.add(this.room.group);
       this.room.group.updateMatrixWorld(true);
@@ -233,12 +285,20 @@ export class BuildingModel {
     this.redraw();
     return this.room?.solid ?? null;
   }
+  openMore() {
+    if (!this.room?.more()) return false;
+    this.room.group.updateMatrixWorld(true);
+    return true;
+  }
   private redraw() {
     const of = (keys: Iterable<string>) => new Set([...keys].flatMap((k) => this.pieces.get(k)?.meshes ?? []));
     this.units?.layer.without(of([...this.off, ...this.open]));
     // its shop window: the dark box behind it, and the panes, for the room has clean ones (what else is dark in there: notInRoom)
     const window_ = new Set(this.open.flatMap((k) => [...(this.behindGlass.get(k) ?? []), ...(this.shopGlass.get(k) ?? [])]));
     for (const l of this.facade) l.without(window_);
+    const open = new Set(this.open.map((k) => this.partOf.get(k) ?? k)), shut = new Set<THREE.Mesh>();   // the stairs of the other shops
+    for (const { unit, mesh } of this.own) { mesh.visible = open.has(unit); if (!mesh.visible) shut.add(mesh); }
+    for (const l of this.interior) l.without(shut);
     lampsIn(this.room?.box ?? null);
     // a room drawn in the map editor is a mesh of its own: while it is open it is there for clicks only
     this.scene.traverse((o) => { if (o.userData.shape_id) o.layers.set(this.open.includes(`shape:${o.userData.shape_id}`) ? PICK_LAYER : 0); });
@@ -252,8 +312,8 @@ export class BuildingModel {
     // The tower's glass and the dark sheet behind it keep the sky out: right from afar, wrong for someone standing in there
     for (const { object } of this.facade) if (/GLASS|CW_INTERIOR/.test(object.name)) object.castShadow = !on && solid(object.material as THREE.Material);
     if (on && !this.along) {
-      const plan = this.corridors();
-      this.along = this.units?.fronts((x, y, z) => plan.at(x, y, z)) ?? new THREE.Vector2(1, 0);
+      const plan = this.corridors(), street = [...this.floors.values()].find((f) => f.rank >= 0);
+      this.along = this.units?.fronts((x, y, z) => plan.at(x, y, z), street ? street.obj.getWorldPosition(new THREE.Vector3()).y - 1 : undefined) ?? new THREE.Vector2(1, 0);
       for (const { object } of this.structure) patchCorridor(object.material as THREE.Material);
       for (const { object } of this.facade) if (/ROOF/.test(object.name)) patchCorridor(object.material as THREE.Material, false);
     }

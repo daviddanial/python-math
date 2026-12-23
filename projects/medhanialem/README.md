@@ -16,7 +16,9 @@ Evidence tags as in `MASTER_PROMPT_v2.md`:
 |---|---|---|
 | Name and place | Medhanialem Mall, Bole Medhanialem, Addis Ababa, next to the Medhanialem roundabout | [photo] signage, [map] |
 | Building | **One building**: a 5-level mall podium (ground to 4) across the whole plot, plus **6 tower floors (5–10)** rising from its left part (as seen from the roundabout) | [photo]; [project lead, 2026-12-17]: the tower is the same building, with 6 extra floors |
-| Levels | Podium: ground + 3 open-gallery floors + a glazed top floor. Tower: floors 5–10. There is possibly a basement below the atrium floor | [photo] street and interior |
+| Levels | Podium: ground + 3 open-gallery floors + a glazed top floor. Tower: floors 5–10. Under the ground: one floor | [photo] street and interior; underground floor: [owner, 2026-12-23] |
+| Two lower floors | Ground floor and floor 1 belong together: every shop has both and goes through from the front to the back, with no alley in the middle. From the tower end to the tip, in street units: bank (2), men's & women's clothing (2), main entrance with the stair at its end, bank (2), a big fast food (5), men's & women's clothing at the tip (2) | [owner, 2026-12-23]; where exactly each wall and stair is: **[E]** |
+| Underground | Divided like floor 2. The front units are shops, reached from the roundabout by stairs, one every 10 m. The corridor and the back units are stores | [owner, 2026-12-23]; the unit numbers U01–U26 and the width of the sunken walk: **[E]** |
 | Street facade | Curved open galleries (shop fronts ~2.5 m behind glass railings, thick near-black slab edges, downlit ceilings, white columns); a green glazed 4th floor; tower in blue-green panel glass with white horizontal bands that get shorter towards the bottom; a brown/copper flared roof overhang on the top floor | [photo] ref1–ref3, values in `facade_spec.yaml` |
 | Tower footprint | Over the left (south) end of the podium, about 23 m along the front. Its glass front is flush with the gallery edge line (the galleries' downlit ceilings run under it) and follows the curve; a wide white corner column on its left runs from the street to the roof. OpenStreetMap has no separate tower outline | **[E]** from the 3 reference photos of 2026-12-18 (earlier estimate "6 m behind the front" corrected) |
 | Interior | Shops on both sides of a central hall with an **open atrium**: glass railings, galleries, skylight, escalators/stairs | [photo] interior |
@@ -78,7 +80,7 @@ Medhanialem runs as **its own app next to the DESTABET test app**:
 The full step-by-step for an LLM agent is in **`LLM_INSTRUCTIONS.md`**. The short version:
 
 ```bash
-# A. test it now with the 153 INVENTED demo units (ready-made 3D model, no Blender needed):
+# A. test it now with the 132 INVENTED demo units (ready-made 3D model, no Blender needed):
 scripts/project.sh medhanialem all --demo        # -> http://<VPS-IP>:8089  -> 3D Building
 
 # B. the real thing, once management's list is in projects/medhanialem/units.csv:
@@ -90,6 +92,8 @@ scripts/project.sh medhanialem model
 
 Other commands:
 - `scripts/project.sh medhanialem units FILE.csv [--apply]`: add units later. It is a dry run without `--apply`.
+- `scripts/project.sh medhanialem lower-floors [--apply] [--end-leases]`: join the shops of the two lower floors and add the
+  underground, as `lower_floors.csv` says. Once, for an app that was filled before 2026-12-23 (`LLM_INSTRUCTIONS.md` §7a).
 - `check`: smoke tests.
 - `status`, `logs`, `down` (stop and keep the data).
 
@@ -97,11 +101,12 @@ Keep `units.csv` and `rough_spec.yaml` once they hold real data. They contain re
 Photos and `projects/medhanialem/.env` are never committed (git-ignored).
 
 ### Ready-made 3D files (`3d/`)
-- `medhanialem_demo.glb`: the app model for the demo units, **with the detailed facade** (1.7 MB, 64 clickable shop fronts).
+- `medhanialem_demo.glb`: the app model for the demo units, **with the detailed facade**, the stairs and the underground (3.2 MB, 79 clickable shop fronts).
   `scripts/project.sh … model` publishes it when Blender is missing.
 - `medhanialem.blend`: the same model for desktop Blender (collections `FACADE_KIT_*`, the front as a Bezier curve). See `blender/FACADE_DETAIL.md`.
 - `facade_report.md`: every facade value and where it came from (MAP / PHOTO / ASSUMED).
-- `renders/`: front, three-quarter, glass close-up, shops close-up, and the 3 reference-photo viewpoints.
+- `renders/`: front, three-quarter, glass close-up, shops close-up, the 3 reference-photo viewpoints, the main door, the
+  hall behind it and the underground's street side.
 - `layout.demo.json`: the floor, unit and outline geometry behind it.
 - `preview.html`: open it by double-click to look at the building in 3D without the app (needs internet for three.js).
 
@@ -120,10 +125,14 @@ DESTABET ran at the same time on 8088 and was unaffected.
 On 2026-12-18 `model` was run again with the facade kit (step 4b): validate said "OK: 153 units, 64 shop fronts", all smoke tests passed,
 and in the browser a click on a ground-floor shop front opened unit G10's panel, with no console errors.
 In the browser, the header showed "Medhanialem Mall", the 3D view had the "Approximate layout" badge, clicking unit 306 opened its panel, and there were no console errors.
-The DEMO list is:
-- G01–G26, 101–126, 201–226, 301–326 (58 m²);
+That was the list before the lower floors were joined. Since 2026-12-23 the DEMO list has 12 floors and 132 units:
+- U01–U13 (shops under the ground, 23–39 m²) and U14–U26 (stores);
+- G01, G03, G05, G07, G12 (ground floor and floor 1 together, 333–1,578 m²); floor 1 has no units of its own;
+- 201–226, 301–326 (58 m²);
 - 401–413 (115 m²);
 - 501–506 … 1001–1006 (60 m², tower).
+
+`shops.DEMO.csv` holds invented kinds of business for them.
 
 **Never load it into the real database**: use `reset --yes` first.
 

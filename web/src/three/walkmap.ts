@@ -1,46 +1,57 @@
 import * as THREE from 'three';
-import type { Door, Side } from './rooms';
+import { dugAlong } from './ground';
+import type { Door, Side, SolidAt, Stair } from './rooms';
 
 /**
  * The walk map (three/Walk.tsx): where one can stand and walk on a floor, the way from one place to another, where to stand
  * at a unit's door, and which shop one is in front of. Made from the model itself, no extra data: per floor, a 25 cm grid of
  * where there is something to stand on (within 0.9 m of the slab) and where a wall, glass, railing or shop stands in the
- * body's height band (0.45 – 1.9 m above the floor). Steps up to 45 cm are walked (kerbs, the entrance steps).
+ * body's height band (0.45 – 1.9 m above the floor). Steps up to 45 cm are walked (kerbs, the entrance steps). A stair from
+ * one floor to the next is not part of any floor's grid: it is a way of its own, from its foot to its head (three/Walk.tsx).
  */
 
 export const CELL = 0.25;                       // walk map grid (m)
 export const STEP = 0.45;                       // highest step walked up or down
+export const EYE = 1.62;                        // eyes above the floor (m)
 const BODY: [number, number] = [0.45, 1.9];
 
 export interface WalkWays {   // of one floor, from the units' own shapes (three/Building.tsx asks three/rooms.ts)
   units: { unit: string; tris: number[][] }[];   // the floor inside each unit (x, z of three corners)
   doors: (Door & { unit: string; own?: boolean })[];   // own: no door, but the opening between the parts of a merged unit
+  stairs: Stair[];                               // those that begin or end on this floor
+}
+/** Where a stair meets a floor: the step before its first (or after its last) one, and the way it goes from there. */
+export function landing(s: Stair, floorKey: string) {
+  const up = s.from === floorKey, n = s.path.length, p = s.path[up ? 0 : n - 1], q = s.path[up ? 1 : n - 2], len = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+  return { x: p.x, z: p.z, dx: (q.x - p.x) / len, dz: (q.z - p.z) / len };
 }
 export interface Grid {
   key: string; slab: number; x0: number; z0: number; nx: number; nz: number;
   walk: Uint8Array; h: Float32Array;   // free to stand on; the height stood on
-  wall: Uint8Array;                    // something upright: a wall, glass, a railing, a column
+  wall: Uint8Array;                    // something upright: a wall, glass, a railing, a column (1); 3 = as high as the eyes
   bare: Uint8Array;                    // `walk` with every unit empty; the open unit's things are taken off it (furnish)
   full: number;                        // the unit that is furnished now, -1 = none
   reach: Uint8Array;                   // can be walked to from where the walk is now, without crossing a closed unit
   unit: Int16Array; units: string[];   // the unit each cell is in (-1 = none)
-  doors: WalkWays['doors'];
-  main: Uint8Array;                    // the floor's public walkway: its largest connected area (street + alley, corridors)
+  doors: WalkWays['doors']; stairs: Stair[];
+  main: Uint8Array;                    // the floor's public walkways (street + entrance, corridors): where the public stairs come out, or the largest connected area
+  label: Int32Array;                   // the connected area a cell belongs to while every shop is closed, -1 = none
 }
 
-type Mass = { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 };
+type Mass = { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4; ground: boolean };   // ground: of the surroundings, which know nothing of a hole in the street
 /** Everything that can be bumped into or stood on: building, drawn shapes and the surroundings; not the sky, the labels or
  *  the merged copies the building is drawn with (three/batch.ts). */
-export function solids(scene: THREE.Object3D) {
-  const out: Mass[] = [];
+export function solids(scene: THREE.Object3D, building: THREE.Object3D) {
+  const out: Mass[] = [], own = new Set<THREE.Object3D>();
+  building.traverse((o) => { own.add(o); });
   scene.traverseVisible((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || m.userData.walkIgnore || !m.geometry?.getAttribute('position')) return;
     if (/Entrance_Glass/.test(`${m.name} ${m.parent?.name ?? ''}`)) return;   // the main door opens
     if (/_INTERIOR/.test((m.material as THREE.Material).name)) return;   // the dark sheets behind shop windows and tower glass: not there for someone inside
     const many = m as THREE.InstancedMesh;
-    if (!many.isInstancedMesh) { out.push({ geometry: m.geometry, matrix: m.matrixWorld }); return; }
-    for (let i = 0; i < many.count; i++) { const k = new THREE.Matrix4(); many.getMatrixAt(i, k); out.push({ geometry: m.geometry, matrix: k.premultiply(m.matrixWorld) }); }   // trees
+    if (!many.isInstancedMesh) { out.push({ geometry: m.geometry, matrix: m.matrixWorld, ground: !own.has(m) }); return; }
+    for (let i = 0; i < many.count; i++) { const k = new THREE.Matrix4(); many.getMatrixAt(i, k); out.push({ geometry: m.geometry, matrix: k.premultiply(m.matrixWorld), ground: !own.has(m) }); }   // trees
   });
   return out;
 }
@@ -61,14 +72,18 @@ export function buildGrid(key: string, slab: number, street: number | null, mesh
   const x0 = area.min.x, z0 = area.min.z, N = nx * nz;
   const wall = new Uint8Array(N);
   const h = new Float32Array(N).fill(street ?? NaN);   // ground floor: the street is everywhere nothing else is
-  const lo = slab + BODY[0], hi = slab + BODY[1], fLo = slab - 0.9, fHi = slab + 0.9;
+  const hole = new Uint8Array(N);                      // but not where the underground floor lies open
+  if (street !== null) for (let iz = 0; iz < nz; iz++) for (const [from, to] of dugAlong(z0 + (iz + 0.5) * CELL))
+    for (let ix = Math.max(0, Math.ceil((from - x0) / CELL - 0.5)); ix <= Math.min(nx - 1, Math.floor((to - x0) / CELL - 0.5)); ix++) { hole[iz * nx + ix] = 1; h[iz * nx + ix] = NaN; }
+  let around = false;   // what is looked at now belongs to the surroundings
+  const lo = slab + BODY[0], hi = slab + BODY[1], eye = slab + EYE, fLo = slab - 0.9, fHi = slab + 0.9;
   const mark = (x: number, z: number, is = 1) => {
     const ix = Math.floor((x - x0) / CELL), iz = Math.floor((z - z0) / CELL);
-    if (ix >= 0 && iz >= 0 && ix < nx && iz < nz) wall[iz * nx + ix] = is;
+    if (ix >= 0 && iz >= 0 && ix < nx && iz < nz && !(around && hole[iz * nx + ix])) wall[iz * nx + ix] |= is;
   };
-  const seg = (a: { x: number; z: number }, b: { x: number; z: number }) => {
+  const seg = (a: { x: number; z: number }, b: { x: number; z: number }, is: number) => {
     const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / (CELL * 0.5)) + 1;
-    for (let i = 0; i <= n; i++) mark(a.x + ((b.x - a.x) * i) / n, a.z + ((b.z - a.z) * i) / n);
+    for (let i = 0; i <= n; i++) mark(a.x + ((b.x - a.x) * i) / n, a.z + ((b.z - a.z) * i) / n, is);
   };
   const scan = (p: { x: number; z: number }[], put: (i: number, x: number, z: number) => void) => {   // every cell whose centre is in the triangle
     const iz0 = Math.max(0, Math.ceil((Math.min(p[0].z, p[1].z, p[2].z) - z0) / CELL - 0.5));
@@ -90,11 +105,12 @@ export function buildGrid(key: string, slab: number, street: number | null, mesh
   };
   const fill = (p: THREE.Vector3[], n: THREE.Vector3) => {
     const d = n.dot(p[0]);
-    scan(p, (i, x, z) => { const y = (d - n.x * x - n.z * z) / n.y; if (!(h[i] >= y)) h[i] = y; });   // the highest surface is the one stood on
+    scan(p, (i, x, z) => { if (around && hole[i]) return; const y = (d - n.x * x - n.z * z) / n.y; if (!(h[i] >= y)) h[i] = y; });   // the highest surface is the one stood on
   };
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
   const box = new THREE.Box3();
-  for (const { geometry: g, matrix: mw } of meshes) {
+  for (const { geometry: g, matrix: mw, ground } of meshes) {
+    around = ground;
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     if (!g.boundingBox) g.computeBoundingBox();
     box.copy(g.boundingBox!).applyMatrix4(mw);
@@ -118,14 +134,23 @@ export function buildGrid(key: string, slab: number, street: number | null, mesh
       }
       if (yMax < lo || yMin > hi) continue;   // upright: a wall only where it crosses the body's height band
       const poly = clipY(clipY([a.clone(), b.clone(), c.clone()], lo, true), hi, false);
-      for (let k = 0; k < poly.length; k++) seg(poly[k], poly[(k + 1) % poly.length]);
+      for (let k = 0; k < poly.length; k++) seg(poly[k], poly[(k + 1) % poly.length], yMin < eye && yMax > eye ? 3 : 1);
+    }
+  }
+  around = false;
+  const shut = new Uint8Array(N);   // the steps of the stairs
+  for (const { path: p } of ways.stairs) for (let k = 1; k + 2 < p.length; k++) {
+    const len = Math.hypot(p[k + 1].x - p[k].x, p[k + 1].z - p[k].z), dx = (p[k + 1].x - p[k].x) / (len || 1), dz = (p[k + 1].z - p[k].z) / (len || 1);
+    for (let a = CELL * 0.4; a < len; a += CELL / 2) for (let b = -0.6; b <= 0.6; b += CELL / 2) {
+      const ix = Math.floor((p[k].x + dx * a - dz * b - x0) / CELL), iz = Math.floor((p[k].z + dz * a + dx * b - z0) / CELL);
+      if (ix >= 0 && iz >= 0 && ix < nx && iz < nz) shut[iz * nx + ix] = 1;
     }
   }
   const walk = new Uint8Array(N), close = new Uint8Array(N);   // close: right before a door one may brush past a column
   const free = () => {   // a floor and no wall within one cell (keeps the eyes off the glass)
     for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
       const i = iz * nx + ix;
-      let ok = Number.isNaN(h[i]) || (close[i] && wall[i]) ? 0 : 1;
+      let ok = Number.isNaN(h[i]) || shut[i] || (close[i] && wall[i]) ? 0 : 1;
       if (!close[i]) for (let dz = -1; dz <= 1 && ok; dz++) for (let dx = -1; dx <= 1; dx++) {
         const x = ix + dx, z = iz + dz;
         if (x >= 0 && z >= 0 && x < nx && z < nz && wall[z * nx + x]) { ok = 0; break; }
@@ -134,9 +159,9 @@ export function buildGrid(key: string, slab: number, street: number | null, mesh
     }
   };
   free();
-  const g: Grid = { key, slab, x0, z0, nx, nz, walk, wall, bare: walk, full: -1, h, reach: new Uint8Array(N), main: new Uint8Array(N), unit: new Int16Array(N).fill(-1), units: [], doors: ways.doors };
-  // the largest connected area is the public walkway; the small ones are inside shop boxes, behind glass, on railings
   const label = new Int32Array(N).fill(-1), q = new Int32Array(N);
+  const g: Grid = { key, slab, x0, z0, nx, nz, walk, wall, bare: walk, full: -1, h, reach: new Uint8Array(N), main: new Uint8Array(N), label, unit: new Int16Array(N).fill(-1), units: [], doors: ways.doors, stairs: ways.stairs };
+  // the connected areas: the public walkways, and the insides of the shops, which are closed still
   let best = -1, bestSize = 0;
   for (let i = 0, comp = 0; i < N; i++) {
     if (!walk[i] || label[i] >= 0) continue;
@@ -145,7 +170,9 @@ export function buildGrid(key: string, slab: number, street: number | null, mesh
     if (size > bestSize) { bestSize = size; best = comp; }
     comp++;
   }
-  for (let i = 0; i < N; i++) g.main[i] = label[i] === best && best >= 0 ? 1 : 0;
+  const halls = new Set(ways.stairs.filter((s) => !s.unit).map((s) => { const p = landing(s, key), c = nearest(g, p.x, p.z, 6); return c < 0 ? -1 : label[c]; }).filter((l) => l >= 0));
+  if (!halls.size && best >= 0) halls.add(best);
+  for (let i = 0; i < N; i++) g.main[i] = halls.has(label[i]) ? 1 : 0;
   // the units: which cells are theirs; and their doors open
   for (const { unit, tris } of ways.units) {
     let k = g.units.indexOf(unit);
@@ -219,15 +246,10 @@ export function flood(g: Grid, start: number, open: number) {
   spread(g, start, new Int32Array(g.nx * g.nz), (j) => (g.reach[j] || !openTo(g, j, open) ? false : (g.reach[j] = 1, true)));
 }
 
-/** How far one can walk from cell c towards yaw before something is in the way (m, at most `max`). */
-export function openRun(g: Grid, c: number, yaw: number, max = 30) {
+/** How far one can see from cell c towards yaw (m, at most `max`): over railings and through the open middle of a hall, not through walls or glass. */
+export function sight(g: Grid, c: number, yaw: number, max = 30) {
   const [x0, z0] = centre(g, c), dx = -Math.sin(yaw), dz = -Math.cos(yaw);
-  let prev = c;
-  for (let d = CELL; d <= max; d += CELL) {
-    const j = cellAt(g, x0 + dx * d, z0 + dz * d);
-    if (j < 0 || (j !== prev && !passable(g, prev, j))) return d - CELL;
-    prev = j;
-  }
+  for (let d = CELL; d <= max; d += CELL) { const j = cellAt(g, x0 + dx * d, z0 + dz * d); if (j >= 0 && g.wall[j] & 2) return d - CELL; }
   return max;
 }
 
@@ -303,12 +325,12 @@ function straight(g: Grid, a: [number, number], b: [number, number], may: (i: nu
 }
 
 /** The things in the open unit are in the way from now on (none: an empty room); the unit furnished before is empty again. */
-export function furnish(g: Grid, unit: number, solid: ((x: number, z: number) => boolean) | null) {
+export function furnish(g: Grid, unit: number, solid: SolidAt | null) {
   for (let i = 0; i < g.unit.length; i++) {
     const u = g.unit[i];
     if (u < 0 || (u !== unit && u !== g.full)) continue;
     const [x, z] = centre(g, i);
-    g.walk[i] = g.bare[i] && !(u === unit && solid?.(x, z)) ? 1 : 0;
+    g.walk[i] = g.bare[i] && !(u === unit && solid?.(x, z, g.slab)) ? 1 : 0;
   }
   g.full = solid ? unit : -1;
 }

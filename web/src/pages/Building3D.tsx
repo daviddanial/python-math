@@ -278,7 +278,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
           )}
           {walking && <WalkPanel floorName={stripFloors.find((f) => f.floorKey === walkFloor)?.name} unit={walk.unit} night={night}
             onNight={() => setLook(night ? dayLook.current : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef}>
-            {walk.open && walkFloor && <ShownAs unit={walk.open} floorKey={walkFloor} stored={shops[walk.open]} tried={walk.tried[walk.open]} onTry={walk.show}
+            {walk.open && walkFloor && <ShownAs unit={walk.open} floorKey={walkFloor} stored={shops[walk.open]} tried={walk.tried[walk.open]} example={walk.example} onTry={walk.show}
               onSave={canEdit && units.data?.some((u) => u.unitNumber === walk.open) ? saveKind : undefined} />}
             {inPerson}</WalkPanel>}
           {walking && <ModelCredits />}

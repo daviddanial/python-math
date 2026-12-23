@@ -18,7 +18,7 @@ One admin login works for both: the `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `./.e
 1. **Do not edit `./.env` to switch the DESTABET app to Medhanialem.** The company is created on the first start.
    Changing `.env` afterwards leaves the admin in DESTABET, and Medhanialem never appears.
    This is the usual reason "I can't find Medhanialem". Use `scripts/project.sh medhanialem …`: it has its own settings in `projects/medhanialem/`.
-2. **Demo units are invented.** `units.DEMO.csv` (153 units) exists only for testing.
+2. **Demo units are invented.** `units.DEMO.csv` (132 units) exists only for testing.
    Before loading real units, wipe the demo database with `scripts/project.sh medhanialem reset --yes`.
 3. **Unit numbers come only from management's list** (`units.csv`). Never guess them.
 4. **Every size has a source.** The podium outline is **from the map**: OpenStreetMap; keep "© OpenStreetMap contributors (ODbL)" with it.
@@ -50,7 +50,7 @@ scripts/project.sh medhanialem all --demo
 This command:
 1. writes `projects/medhanialem/.env`: new secrets, with the admin login copied from `./.env`;
 2. starts Docker Compose project `medhanialem` (database, API, web) on port **8089**;
-3. loads 11 floors and 153 demo units;
+3. loads 12 floors and 132 demo units;
 4. publishes the 3D model:
    - with Blender, it **builds** the model from the units in the database, using `rough_spec.draft.yaml`, then adds the detailed facade from `facade_spec.yaml`;
    - without Blender, it **publishes** the ready-made `3d/medhanialem_demo.glb`, after checking it against the database;
@@ -61,7 +61,7 @@ This command:
 PASS model served (/models/medhanialem_v1.glb, model/gltf-binary)
 ALL SMOKE TESTS PASSED
 company: Medhanialem Mall | building: medhanialem - Medhanialem Mall
-floors: 11, units: 153
+floors: 12, units: 132
 PASS: Medhanialem Mall is running.
 ```
 To re-run only one part: `scripts/project.sh medhanialem up`, `… units --demo --apply`, `… model`, or `… check`.
@@ -80,16 +80,17 @@ If the VPS provider has a firewall or security group (Hetzner, AWS, DigitalOcean
 
 Open `http://<VPS-IP>:8089` and log in as admin. Then check:
 - [ ] The header and tab title say **Medhanialem Mall**, not DESTABET.
-- [ ] **Floors**: 11 floors, Ground Floor … Floor 10 (tower).
-- [ ] **Units**: 153 units (G01…, 101…, 1006).
+- [ ] **Floors**: 12 floors, Underground, Ground Floor … Floor 10 (tower).
+- [ ] **Units**: 132 units (U01…, G01…, 201…, 1006). Floor 1 has none of its own: its rooms belong to the shops below.
 - [ ] **3D Building** shows a long, curved 5-level podium with a tower of 6 more floors on its left end, and the yellow **"Approximate layout (not measured)"** badge.
 - [ ] Clicking a unit, e.g. 306, opens its panel. "All floors" → Floor 5 shows only the tower floor.
 
 - [ ] **Dashboard** is the first page after login (numbers + 3D + late payers).
 - [ ] Do the feature checks in `AGENT_RUNBOOK.md` §5b (login photos, QR page, parking, 3D map editing, SMS) on port 8089.
 - [ ] **Walk inside** on the Dashboard:
-  - You start on the street in front of the main door (granite piers, glass doors, the alley behind).
-  - Click the floor to walk in. Lift → 2 and Lift → 7 (tower) land on corridors.
+  - You start on the street in front of the main door (granite piers, glass doors, the hall behind, two floors high).
+  - Click the floor to walk in, then the stair at the end of the hall: you climb to floor 1.
+  - Lift → B1: in front of the underground shops. Lift → 2 and Lift → 7 (tower) land on corridors.
   - **Night**: lit shops and lamps; the sign boards glow and stay **blank** (no shop names: the owner adds them later).
   - **Numbers** stays unticked until someone ticks it.
   - Steps and limits: `docs/WALK_AND_NIGHT.md`.
@@ -132,11 +133,34 @@ See `AGENT_RUNBOOK.md` §8. The app takes the name and building from the server:
    Use `side: front|back` where needed. Then rebuild with `scripts/project.sh medhanialem model`. Each run publishes a new version.
 5. Run `scripts/project.sh medhanialem check`, then repeat §4 with the real numbers.
 
+## 7a. The two lower floors and the underground (an app filled before 2026-12-23)
+
+The owner's plan: ground floor and floor 1 joined into five big shops, an entrance hall with a stair, an underground floor.
+The **data** must be changed first, then the 3D model. A new app (`all --demo`, or a new `units.csv`) has it already.
+```bash
+scripts/project.sh medhanialem up                                   # new code; the database gets migration 009 by itself
+scripts/project.sh medhanialem lower-floors --end-leases            # dry run: read what it would do
+docker compose -p medhanialem --env-file projects/medhanialem/.env exec -T db pg_dump -U destabet -Fc destabet > ~/medhanialem-before-lower-floors.dump
+scripts/project.sh medhanialem lower-floors --apply --end-leases    # 26 underground units in, 5 shops joined, 47 old units out
+scripts/project.sh medhanialem model                                # new model (Blender), or the ready-made one without it
+scripts/project.sh medhanialem check
+```
+- **`--end-leases` only while the app holds test data**: it ends the leases on the units that disappear. The owner said so on
+  2026-12-23 ("we are testing, so the rented units are really not rented"). With real leases leave it away: such units are
+  then listed, kept in the app and left out of the 3D (a warning names them), until somebody has moved or ended the lease.
+- `lower_floors.csv` says which unit keeps the number, which units join it, the sizes and the kinds of business. The sizes are
+  taken from the plan, not measured. New units have rent 0.
+- Running it again changes nothing that is already done.
+- To move a wall or a stair: `rough_spec.draft.yaml` (`x_m` of the shops, `stairs:`), raise `draft_revision`, then `model`.
+  The street side of the underground (stairs every 10 m, width of the sunken walk): `facade_spec.yaml` `underground:`.
+
 ## 7. Make the 3D model more accurate (in order of value)
 
 | What | How | File |
 |---|---|---|
 | Tower size and position (biggest guess) | Pace the tower's front and side; measure the set-back from the podium front. Edit the 6 tower `clip_box: [x_min, y_min, x_max, y_max]` lines | `rough_spec.draft.yaml`, floors 5–10 |
+| Big shops and stairs of the two lower floors | Pace from the left end of the front to each wall between the shops and to each stair | `x_m` of the units of floors `ground` and `1`, and `stairs:` in `rough_spec.draft.yaml` |
+| Underground | Width of the sunken walk, where its first and last stair are | `underground:` in `facade_spec.yaml` |
 | Main entrance (owner photos 2026-12-22) | Pace from the left end of the front to the middle of the main door, and the alley width shop front to shop front | `entrance: {centre_x_m, width_m}` in `rough_spec.draft.yaml`; its look in `facade_spec.yaml` `entrance:` |
 | Atrium (the void with the glass vault) | Pace where it starts and ends along the hall | `corridor.atrium_from_x_m` / `atrium_to_x_m` |
 | Storey height, hall, atrium | Count stair steps × 17 cm; pace the hall and void | `floor_to_floor_m`, `corridor` |
@@ -180,6 +204,8 @@ Rebuild the GLB with Blender only when the whole layout changes.
 | `projects/medhanialem/.env missing` | `scripts/project.sh medhanialem env` |
 | `ADMIN_PASSWORD not set` | `./.env` is missing: run `scripts/gen_env.sh`, then delete `projects/medhanialem/.env` and run `env` again (only before any data exists) |
 | Login fails on 8089 | Its admin was created with the password in `projects/medhanialem/.env` at first start. Use that password, or `reset --yes` and start again |
+| `model` stops and says the lower floors are not in the app yet | Do §7a first |
+| `WARNING: … unit(s) of the app have no place in this plan` | Units that joined a neighbour are still in the app (they have a lease): §7a. The model is built without them |
 | `validate`: "exists in the database but not in the model" while publishing the ready-made model | The database has real (non-demo) units. Install Blender and run `scripts/project.sh medhanialem model` |
 | `is a model of building 'destabet', not 'medhanialem'` | Wrong file passed to `--publish`. Use `projects/medhanialem/3d/medhanialem_demo.glb` |
 | "shrunk to N%" warnings | The listed sizes do not fit the floor. Check the sizes or the tower outline. The model still builds |
@@ -193,9 +219,10 @@ Rebuild the GLB with Blender only when the whole layout changes.
 Medhanialem Mall — status
 Web: http://<VPS-IP>:8089   (DESTABET test app still on :8088)
 Gates: 1 package [PASS/FAIL] · 2 all --demo [ ] · 3 port 8089 [ ] · 4 browser [ ] · real units [not yet / N units]
+Lower floors: [joined and underground added | N units still wait, they have a lease]
 3D: [ready-made demo model | built with Blender vN] · geometry: approximate (outline from OpenStreetMap; tower/heights estimated)
 Estimates still to confirm: tower ≈22×20 m at the south end; storey 3.8 m; hall 12 m / atrium 6 m
-Waiting for management: unit list (units.csv), tower floors 5–10 use and numbering, basement?, own facade photos
+Waiting for management: unit list (units.csv), tower floors 5–10 use and numbering, numbers of the underground units, own facade photos
 ```
 
 ## Files for this project
@@ -204,15 +231,17 @@ Waiting for management: unit list (units.csv), tower floors 5–10 use and numbe
 |---|---|
 | `project.env` | Non-secret settings: company, building code, ports 8089/5434, no test seed |
 | `.env` | Generated by `scripts/project.sh medhanialem env`: secrets. Git-ignored, never share |
-| `rough_spec.draft.yaml` | Building settings: map outline, curved front, back and tip, gallery setbacks, heights, hall, atrium, tower, main entrance; `draft_revision` |
+| `rough_spec.draft.yaml` | Building settings: map outline, curved front, back and tip, gallery setbacks, heights, hall, atrium, tower, main entrance, the big shops of the two lower floors, stairs, underground; `draft_revision` |
 | `rough_spec.yaml` | Generated by `model`: the draft + the database units. Put the units in walking order here. Made again from the draft when the draft's `draft_revision` is higher |
-| `units.template.csv` / `units.DEMO.csv` / `units.csv` | Empty template / 153 invented units / management's real list |
+| `units.template.csv` / `units.DEMO.csv` / `units.csv` | Empty template / 132 invented units / management's real list |
+| `lower_floors.csv` | Which units are joined on the two lower floors, and the underground units (§7a) |
+| `shops.DEMO.csv` | Invented kinds of business for the demo units |
 | `footprint_from_map.geojson` | The measured outline (OpenStreetMap w196817802) for checking on any map |
-| `facade_spec.yaml` | Detailed facade (glass panels, white bands, corner column, shop fronts, galleries, roof, tip block, tower sides, main entrance) and the interior (atrium, entrance alley): every value MAP/PHOTO/OWNER/ASSUMED. Used by `model` (step 4b). Rules: `blender/FACADE_DETAIL.md` |
+| `facade_spec.yaml` | Detailed facade (glass panels, white bands, corner column, shop fronts, galleries, roof, tip block, tower sides, main entrance), the interior (atrium, entrance hall, stairs) and the underground's street side: every value MAP/PHOTO/OWNER/ASSUMED. Used by `model` (step 4b). Rules: `blender/FACADE_DETAIL.md` |
 | `facade_spec.json` | The same spec as JSON, for Blender without PyYAML. Regenerate it after editing the yaml |
 | `photos/ref1_front_low.jpg`, `ref2_roundabout.jpg`, `ref3_corner_up.jpg` | The 3 reference photos the facade was read from. Git-ignored: copy them by hand; never put them in the app or the GLB (they show other businesses' signs) |
 | `3d/medhanialem_demo.glb` | Ready-made app model for the demo units, with the detailed facade (used without Blender) |
-| `3d/medhanialem.blend`, `3d/facade_report.md`, `3d/renders/` | The Blender file, the value-source report and the check renders (incl. the main door and the alley) |
+| `3d/medhanialem.blend`, `3d/facade_report.md`, `3d/renders/` | The Blender file, the value-source report and the check renders (incl. the main door, the hall and the underground) |
 | `3d/site.glb` (+ `site.sculta`) | Surroundings (roads, neighbours, trees from OpenStreetMap; © OpenStreetMap contributors): published as `medhanialem_site.glb`, never clickable |
 | `3d/layout.demo.json` | Geometry behind it (floors, units, outline, tower) |
 | `3d/preview.html` | Stand-alone 3D preview |

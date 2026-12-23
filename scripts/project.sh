@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a real property from projects/<name>/ as its OWN app (own database, API, web, port) next to the DESTABET test app.
 #
-#   scripts/project.sh medhanialem all --demo     everything, with the 153 INVENTED demo units (for testing the app)
+#   scripts/project.sh medhanialem all --demo     everything, with the 132 INVENTED demo units (for testing the app)
 #   scripts/project.sh medhanialem all            everything, with the real list projects/medhanialem/units.csv
 #
 # Steps (each can be run on its own):
@@ -10,6 +10,9 @@
 #   up                 start its database + API + web (docker compose project "<name>"). NO_BUILD=1: reuse images.
 #   units [--demo|FILE.csv] [--apply]
 #                      load floors + units (dry run unless --apply). Default file: projects/<name>/units.csv
+#   lower-floors [--apply] [--end-leases]
+#                      join shops and add the underground as projects/<name>/lower_floors.csv says (dry run unless --apply;
+#                      --end-leases: only test data in the app, so end the leases on the units that are joined)
 #   model              3D model: with Blender -> build from projects/<name>/rough_spec*.yaml + the units in the database;
 #                      without Blender -> publish the ready-made projects/<name>/3d/<code>_demo.glb (demo units only)
 #   check              smoke tests + "is this property really there" checks; prints the URL and login
@@ -17,7 +20,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 NAME="${1:-}"; CMD="${2:-}"
-[ -n "$NAME" ] && [ -n "$CMD" ] || { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ -n "$NAME" ] && [ -n "$CMD" ] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift 2
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "ERROR: project name must be lowercase letters/digits (got '$NAME')" >&2; exit 2; }
 P="projects/$NAME"
@@ -69,6 +72,15 @@ cmd_units() {
   BUILDING="$BUILDING_CODE" scripts/import_units.sh "$csv" $apply
 }
 
+cmd_lower_floors() {
+  load
+  local csv="$P/lower_floors.csv"
+  [ -f "$csv" ] || die "$csv not found: this property has no such change"
+  say "lower floors from $csv $(case " $* " in *" --apply "*) ;; *) echo '(dry run)' ;; esac)"
+  TOKEN=$(login); export TOKEN API_URL BUILDING="$BUILDING_CODE"
+  python3 scripts/join_units.py "$csv" "$@"
+}
+
 have_blender() {
   [ -n "${BLENDER_PY:-}" ] && return 0
   [ -x .venv-cad/bin/python ] && .venv-cad/bin/python -c 'import bpy' >/dev/null 2>&1 && { export BLENDER_PY="$ROOT/.venv-cad/bin/python"; return 0; }
@@ -81,6 +93,12 @@ draft_rev() {   # draft_revision: N of a rough spec (0 if none)
 
 cmd_model() {
   load
+  if [ -f "$P/lower_floors.csv" ]; then   # the plan has joined shops and an underground: the app must know them first
+    TOKEN=$(login) API_URL="$API_URL" BUILDING="$BUILDING_CODE" python3 scripts/join_units.py "$P/lower_floors.csv" --check \
+      || die "the building plan has joined shops and an underground floor that this app does not have yet. First run:
+         scripts/project.sh $NAME lower-floors            (shows what it would change)
+         scripts/project.sh $NAME lower-floors --apply    (only test data in the app: add --end-leases to both)"
+  fi
   local demo="$P/3d/${BUILDING_CODE}_demo.glb"
   if [ "${1:-}" != --prebuilt ] && have_blender; then
     say "3D model: building it with Blender from the units in the database"
@@ -135,6 +153,7 @@ case "$CMD" in
   env)    cmd_env ;;
   up)     cmd_up ;;
   units)  cmd_units "$@" ;;
+  lower-floors) cmd_lower_floors "$@" ;;
   model)  cmd_model "$@" ;;
   check)  cmd_check ;;
   all)
@@ -146,5 +165,5 @@ case "$CMD" in
   down)   load; compose down ;;
   reset)  [ "${1:-}" = --yes ] || die "this DELETES $NAME's database. Run: scripts/project.sh $NAME reset --yes"
           load; compose down -v; echo "deleted. $P/.env kept; start again with: scripts/project.sh $NAME all ..." ;;
-  *) die "unknown command '$CMD' (env | up | units | model | check | all | status | logs | down | reset)" ;;
+  *) die "unknown command '$CMD' (env | up | units | lower-floors | model | check | all | status | logs | down | reset)" ;;
 esac

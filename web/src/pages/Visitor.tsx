@@ -151,7 +151,7 @@ export function Visitor({ token }: { token: string | null }) {
               <LiftStrip floors={o.floors} current={walk.floor} onLift={walk.lift} />
               <WalkPanel floorName={o.floors.find((f) => f.floorKey === walk.floor)?.name} unit={walk.unit} night={night} onNight={() => setNight(!night)}
                 onHome={walk.home} onStop={walk.stop} fullScreenOf={stageRef}>
-                {walk.open && walk.floor && <ShownAs unit={walk.open} floorKey={walk.floor} stored={shops[walk.open]} tried={walk.tried[walk.open]} onTry={walk.show} />}
+                {walk.open && walk.floor && <ShownAs unit={walk.open} floorKey={walk.floor} stored={shops[walk.open]} tried={walk.tried[walk.open]} example={walk.example} onTry={walk.show} />}
                 {inPerson}</WalkPanel>
               <ModelCredits />
             </>}

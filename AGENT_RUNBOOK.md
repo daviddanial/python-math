@@ -37,10 +37,12 @@ destabet-platform/
 │                              layout_preview.py (layout.json → stand-alone 3D preview .html)
 ├── blender/                   build_from_layout.py (plans → semantic model → GLB), stamp_and_export.py (hand-modeled .blend → GLB),
 │                              facade_kit.py + FACADE_DETAIL.md (detailed facade from photos: curtain wall, bands, shopfronts, galleries, roof),
-│                              render_views.py (Cycles check renders)
+│                              underground_kit.py (sunken walk, stairs from the street, stores), interior_kit.py (atrium, hall, stairs, columns),
+│                              stairs.py (shared), render_views.py (Cycles check renders)
 ├── tools/                     optimize.mjs (meshopt/quantize, keeps hierarchy), validate.mjs (CI gate for the GLB), compare_sheet.py (photo ↔ render)
 ├── projects/medhanialem/      first real property: LLM_INSTRUCTIONS.md, README (plan, owner questions), project.env (port 8089),
 │                              draft rough spec (map outline, curved front), facade_spec.yaml (every value MAP/PHOTO/ASSUMED), units CSV template + DEMO,
+│                              lower_floors.csv (joined shops + underground units, `project.sh medhanialem lower-floors`),
 │                              3d/ (ready-made demo GLB with the detailed facade, .blend, renders, facade report, preview.html)
 └── scripts/                   vps_bootstrap.sh, gen_env.sh, build_3d.sh, import_units.sh, smoke_test.sh, test_api.sh, setup_mobile.sh, Caddyfile
 ```
@@ -127,7 +129,7 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
   - the "Look" menu on the 3D view: Soft / Sharp / Blueprint / Night;
   - Settings → SMS: Amharic + English default texts; the firmer repeat-late warning is **off** until ticked.
 - [ ] **Walk inside + Night** (`docs/WALK_AND_NIGHT.md`, "Check after a deploy"):
-  - Dashboard → Walk inside starts at the main door; two clicks on the floor walk you into the alley.
+  - Dashboard → Walk inside starts at the main door; two clicks on the floor walk you into the hall, a click on the stair at its end takes you to floor 1.
   - Lift → 2 lands on the corridor, not inside a shop.
   - Floor 3 → click a unit → **Inside**: a furnished room, marked "example"; choose another kind under "shown as", **Save for this unit**, reload: it stays.
   - Night: lamps glow, and the sign boards glow but stay blank. Day goes back.
@@ -249,6 +251,10 @@ Medhanialem's spec also has (owner photos 2026-12-21/22, details in `blender/FAC
 - **Surroundings:** `projects/<name>/3d/site.glb` (Sculta → Blender, or `cad/surroundings_from_osm.py`) is compressed by
   `tools/optimize_site.mjs` and published as `<code>_site.glb` next to the model (step 7; `SITE_GLB=none` leaves it out).
   The 3D view loads it with `?v=<model version>` so a new version is never served from the cache.
+- **Joined shops, stairs, a floor under the ground** (rough spec `x_m`, `part_of`, `use`, `stairs:`, `key: b1`, `split_like`;
+  `cad/ROUGH_MODE.md` §2) and `underground:` in the facade spec, read by **`blender/underground_kit.py`** (between the facade and
+  the interior kit). The units in the app must match the plan: `scripts/project.sh <name> lower-floors` joins them as
+  `projects/<name>/lower_floors.csv` says; `model` stops with a message when that has not been done.
 - **`draft_revision`** in `rough_spec.draft.yaml`: when it is higher than the one in `rough_spec.yaml`,
   `scripts/project.sh <name> model` makes `rough_spec.yaml` from the draft again (the old one is kept as
   `rough_spec.yaml.bak`). Raise it whenever you change the draft, or your change never reaches the model.

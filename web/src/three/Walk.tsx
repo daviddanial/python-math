@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useBounds } from '@react-three/drei';
+import { patchGround } from './ground';
 import { receiveAir } from './light';
 import { isShown } from './model';
-import type { Side } from './rooms';
-import { STEP, buildGrid, cellAt, centre, comeIn, flood, furnish, nearest, openRun, route, shopAhead, solids, standAt, type DoorAt, type Grid, type WalkWays } from './walkmap';
+import type { Side, SolidAt, Stair } from './rooms';
+import { EYE, STEP, buildGrid, cellAt, centre, comeIn, flood, furnish, landing, nearest, route, shopAhead, sight, solids, standAt, type DoorAt, type Grid, type WalkWays } from './walkmap';
 
 /**
  * Walk mode: a visit at eye level, for anyone who wants to see the building as a person would.
@@ -13,6 +14,8 @@ import { STEP, buildGrid, cellAt, centre, comeIn, flood, furnish, nearest, openR
  *    interior_kit.py), or in front of the building when it has no entrance.
  *  - Click or tap the floor to walk there: the way goes round walls, shops and railings (A* on a walk map).
  *    Drag to look around. Keys: W A S D or the arrows (Shift = faster), Q / E turn, the mouse wheel steps.
+ *  - Stairs are taken by clicking them, by clicking a floor one sees below, or by walking into them: from the street down to
+ *    the shops underground, from the entrance to the floors above, and inside a shop on two floors.
  *  - The floor buttons are the lift: the walk goes on from the same spot on that floor.
  *  - Every unit has its doors. A walk can start right at a unit's door, outside or inside, and one can go in and out:
  *    click a door, or the floor behind it.
@@ -22,8 +25,7 @@ import { STEP, buildGrid, cellAt, centre, comeIn, flood, furnish, nearest, openR
  * the way from one place to another never leads through a shop.
  */
 
-export const EYE = 1.62;                 // eyes above the floor (m)
-const WALK = 2.2, RUN = 5.5, GLIDE = 3.0; // m/s: keys, Shift, a clicked target
+const WALK = 2.2, RUN = 5.5, GLIDE = 3.0, CLIMB = 2.3; // m/s: keys, Shift, a clicked target, along a stair
 
 export interface WalkFloor { key: string; obj: THREE.Object3D; slabTop: number }   // slabTop: in the floor's own frame
 /** Where to go: the main door, another floor (the lift), or a unit's door, outside or inside. */
@@ -34,9 +36,16 @@ export interface WalkRooms {
   /** A unit's door on that side, or (a shelf, an open area) just the place. */
   door(unit: string, side: Side): DoorAt | null;
   /** Shows the unit as a real room; `ready` is told what stands in it, each time that changes (null: it is empty). */
-  open(unit: string | null, ready: (solid: ((x: number, z: number) => boolean) | null) => void): void;
+  open(unit: string | null, ready: (solid: SolidAt | null) => void): void;
   unitOf(o: THREE.Object3D): string | null;      // the unit a clicked piece belongs to
+  stairOf(o: THREE.Object3D): Stair | null;      // the stair it belongs to
 }
+/** A place on another floor. */
+interface Away { floor: string; x: number; z: number }
+/** On the way there: the stairs still to take. */
+interface Trip { legs: { stair: Stair; up: boolean }[]; goal: Away }
+/** On a stair: the way along it, how far each of its corners is, and how far one is (m). */
+interface Ride { stair: Stair; up: boolean; path: THREE.Vector3[]; far: number[]; at: number }
 const turnTo = (from: number, to: number) => { let d = to - from; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
 /** Where the visit starts: on the street, 6 m out from the main door, looking at it. */
@@ -59,9 +68,10 @@ function doorstep(root: THREE.Object3D, camera: THREE.Camera) {
   return { x: c.x + d.x * r, z: c.z + d.y * r, yaw: Math.atan2(d.x, d.y) };
 }
 
-export function WalkController({ root, floors, req, rooms, onAt }: {
+export function WalkController({ root, floors, stairs, req, rooms, onAt }: {
   root: THREE.Object3D;                       // the building (its shops are clickable: a click opens a shop's info instead of walking there)
   floors: WalkFloor[];
+  stairs: Stair[];
   req: WalkRequest;
   rooms: WalkRooms;
   onAt?: (floorKey: string, unit: string | null, open: string | null) => void;   // the floor the walk is on, the unit one is in, and the one that is open: the same, or the one in front
@@ -70,7 +80,7 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const gl = useThree((s) => s.gl), invalidate = useThree((s) => s.invalidate);   // the 3D draws only on request (three/Stage.tsx)
   const grids = useRef(new Map<string, Grid>());
-  const st = useRef({ key: '', x: 0, z: 0, h: 0, y: 0, yaw: 0, pitch: 0.1, path: null as [number, number][] | null, goal: -1, dragging: false, open: null as string | null, cell: -1, told: '', fresh: null as { unit: string; door: DoorAt } | null, calm: { x: 0, z: 0, yaw: 0, since: 0, seen: false } });
+  const st = useRef({ key: '', x: 0, z: 0, h: 0, y: 0, yaw: 0, pitch: 0.1, path: null as [number, number][] | null, goal: -1, dragging: false, open: null as string | null, cell: -1, told: '', fresh: null as { unit: string; door: DoorAt } | null, face: null as number | null, solid: null as SolidAt | null, trip: null as Trip | null, ride: null as Ride | null, calm: { x: 0, z: 0, yaw: 0, since: 0, seen: false } });
   const latest = useRef(rooms);
   latest.current = rooms;
   const keys = useRef(new Set<string>());
@@ -85,7 +95,7 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
   const ground = useMemo(() => {   // a ground to stand on when the surroundings are not published (they cover it when they are)
     const m = new THREE.Mesh(new THREE.CircleGeometry(400, 64).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#a3a6a2' }));
     m.raycast = () => {}; m.userData.walkIgnore = true; m.receiveShadow = true;
-    receiveAir(m.material);
+    receiveAir(m.material); patchGround(m.material);
     return m;
   }, []);
 
@@ -99,8 +109,10 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
     const area = new THREE.Box3().setFromObject(root);
     area.expandByVector(new THREE.Vector3(key === groundKey ? 30 : 3, 0, key === groundKey ? 30 : 3));
     const street = key === groundKey ? f.obj.getWorldPosition(new THREE.Vector3()).y : null;
-    g = buildGrid(key, slabY(f), street, solids(scene), area, latest.current.ways(key));
+    g = buildGrid(key, slabY(f), street, solids(scene, root), area, latest.current.ways(key));
     grids.current.set(key, g);
+    const s = st.current, u = s.open === null ? -1 : g.units.indexOf(s.open);
+    if (u >= 0 && s.solid) furnish(g, u, s.solid);   // the other floor of the shop that is open
     return g;
   }
   const openNo = (g: Grid) => (st.current.open === null ? -1 : g.units.indexOf(st.current.open));
@@ -109,20 +121,21 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
     const s = st.current, g = grids.current.get(s.key);
     if (s.open !== unit) {
       for (const m of grids.current.values()) if (m.full >= 0) furnish(m, -1, null);
-      s.open = unit;
+      s.open = unit; s.solid = null;
       latest.current.open(unit, (solid) => { if (unit !== null && s.open === unit) fill(unit, solid); });
     }
     if (g && s.cell >= 0) { flood(g, s.cell, openNo(g)); tell(g); }
     invalidate();
   }
   /** Its things are here: one walks round them. */
-  function fill(unit: string, solid: ((x: number, z: number) => boolean) | null) {
+  function fill(unit: string, solid: SolidAt | null) {
     const s = st.current;
+    s.solid = solid;
     for (const g of grids.current.values()) {
       const u = g.units.indexOf(unit);
       if (u < 0) continue;
       furnish(g, u, solid);
-      if (g.key !== s.key || s.cell < 0) continue;
+      if (g.key !== s.key || s.cell < 0 || s.ride) continue;
       if (!g.walk[s.cell]) {   // someone stood where a thing is now: a step aside
         const c = nearest(g, s.x, s.z, 12);
         if (c >= 0) { [s.x, s.z] = centre(g, c); s.cell = c; s.h = g.h[c]; }
@@ -156,7 +169,7 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
   function settle(g: Grid, c: number, yaw: number, pitch: number, at?: [number, number]) {
     const s = st.current, [cx, cz] = at ?? centre(g, c);
     if (s.open !== null && !g.units.includes(s.open)) openUnit(null);   // another floor
-    Object.assign(s, { key: g.key, x: cx, z: cz, h: g.h[c], y: g.h[c] + EYE, path: null, cell: c, yaw, pitch, fresh: null });
+    Object.assign(s, { key: g.key, x: cx, z: cz, h: g.h[c], y: g.h[c] + EYE, path: null, ride: null, cell: c, yaw, pitch, fresh: null });
     flood(g, c, openNo(g));
     ring.visible = false;
     ground.position.y = (order.find((f) => f.key === groundKey)?.obj.getWorldPosition(new THREE.Vector3()).y ?? 0) - 0.03;
@@ -173,12 +186,14 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
     let c = nearest(g, x, z, 40, g.main);   // never inside a shop box: on the walkway nearest to (x, z)
     if (c < 0) { let bd = Infinity; for (let i = 0; i < g.main.length; i++) if (g.main[i]) { const [cx, cz] = centre(g, i), d = (cx - x) ** 2 + (cz - z) ** 2; if (d < bd) { bd = d; c = i; } } }
     if (c < 0) return;
-    if (yaw !== undefined) { settle(g, c, yaw, 0.1); return; }
-    // out of the lift: look the most open way, unless the view ahead is about as open
+    settle(g, c, yaw ?? openView(g, c), yaw === undefined ? 0.04 : 0.1);
+  }
+  /** Out of the lift, off a stair: to where one sees farthest (over the railing into the hall too), unless the view ahead is about as open. */
+  function openView(g: Grid, c: number, wide = 60) {
     const now = st.current.yaw;
-    let best = now, run = openRun(g, c, now, 60) * 1.15;
-    for (let k = 1; k < 32; k++) { const a = now + (k * Math.PI) / 16, r = openRun(g, c, a, 60); if (r > run + 0.5) { run = r; best = a; } }
-    settle(g, c, best, 0.04);
+    let best = now, far = sight(g, c, now, wide) * 1.15;
+    for (let k = 1; k < 32; k++) { const a = now + (k * Math.PI) / 16, r = sight(g, c, a, wide); if (r > far + 0.5) { far = r; best = a; } }
+    return best;
   }
   const home = () => { const d = doorstep(root, camera); place(groundKey, d.x, d.z, d.yaw); };
   /** At a unit's door: outside, a few steps back and facing it, or just inside, looking into the room. */
@@ -191,10 +206,86 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
     settle(g, p.c, side === 'in' ? Math.atan2(nx, nz) : Math.atan2(x - p.look[0], z - p.look[1]), side === 'in' ? 0 : 0.05, p.at);   // looking into the room; at the door
     openUnit(unit);
     if (side !== 'in') return;
-    st.current.fresh = { unit, door: d };
+    st.current.fresh = { unit, door: d }; st.current.face = null;
     if (g.full >= 0 && g.units[g.full] === unit) { lookIn(g); invalidate(); }   // open already
   }
+  /** The stairs from here to a place on another floor: as few as possible, and those with the shortest way. */
+  function stairsTo(to: Away): Trip['legs'] | null {
+    const s = st.current, use = stairs.filter((t) => !t.unit || t.unit === s.open), left = new Map([[to.floor, 0]]), todo = [to.floor], legs: Trip['legs'] = [];
+    for (let k = todo.shift(); k !== undefined; k = todo.shift()) for (const t of use) for (const [a, b] of [[t.from, t.to], [t.to, t.from]]) if (a === k && !left.has(b)) { left.set(b, left.get(k)! + 1); todo.push(b); }
+    let key = s.key, x = s.x, z = s.z;
+    while (key !== to.floor) {
+      let best: { stair: Stair; up: boolean; next: string; x: number; z: number } | null = null, least = 1000;
+      for (const t of use) {
+        const up = t.from === key, next = up ? t.to : t.from;
+        if ((!up && t.to !== key) || left.get(next) !== (left.get(key) ?? 0) - 1) continue;
+        const a = landing(t, key), b = landing(t, next), g = grid(key), n = next === to.floor ? grid(next) : null;
+        let way = Math.hypot(a.x - x, a.z - z) + Math.hypot(b.x - to.x, b.z - to.z);
+        if (g && key === s.key && nearest(g, a.x, a.z, 6, g.reach) < 0) way += 1000;   // cannot be walked to from here
+        if (n) { const p = nearest(n, b.x, b.z, 6), q = nearest(n, to.x, to.z, 6); if (p < 0 || q < 0 || n.label[p] !== n.label[q]) way += 400; }   // comes out somewhere else
+        if (way < least) { least = way; best = { stair: t, up, next, x: b.x, z: b.z }; }
+      }
+      if (!best) return null;
+      legs.push({ stair: best.stair, up: best.up });
+      key = best.next; x = best.x; z = best.z;
+    }
+    return legs;
+  }
+  /** Goes on with a trip: to the next stair, or after the last one to the place itself. */
+  function goOn() {
+    const s = st.current, g = grids.current.get(s.key), t = s.trip;
+    if (!g || !t) return;
+    const leg = t.legs[0], p = leg ? landing(leg.stair, g.key) : t.goal, c = nearest(g, p.x, p.z, leg ? 6 : 12, g.reach);
+    if (!leg || c < 0) s.trip = null;
+    if (c < 0 || (!leg && c === s.cell)) return;
+    if (leg && c === s.cell) { t.legs.shift(); climb(leg.stair, leg.up); } else walkTo(g, c);
+  }
+  /** Takes a stair: the walk goes along it by itself, to the floor at its other end. */
+  function climb(stair: Stair, up: boolean) {
+    const s = st.current;
+    if (!grid(up ? stair.to : stair.from)) return;   // the walk map of the next floor is ready before one is there
+    const path = [new THREE.Vector3(s.x, s.h, s.z), ...(up ? stair.path : [...stair.path].reverse())], far = [0];
+    for (let i = 1; i < path.length; i++) far.push(far[i - 1] + path[i].distanceTo(path[i - 1]));
+    Object.assign(s, { path: null, fresh: null, ride: { stair, up, path, far, at: 0 } });
+    ring.visible = false;
+    invalidate();
+  }
+  function onStair(r: Ride, dt: number, back: boolean) {
+    const s = st.current, end = r.far[r.far.length - 1], place_ = (at: number): [THREE.Vector3, number] => {
+      let i = 1;
+      while (i < r.far.length - 1 && r.far[i] < at) i++;
+      const len = r.far[i] - r.far[i - 1];
+      return [new THREE.Vector3().lerpVectors(r.path[i - 1], r.path[i], len > 0 ? THREE.MathUtils.clamp((at - r.far[i - 1]) / len, 0, 1) : 1), i];
+    };
+    r.at += (back ? -1 : 1) * CLIMB * dt;
+    if (r.at >= end || r.at <= 0) {   // at its other end, or back where one came from
+      const g = grid(r.at <= 0 ? s.key : r.up ? r.stair.to : r.stair.from)!, p = r.path[r.at <= 0 ? 0 : r.path.length - 1], y = s.y, here = cellAt(g, p.x, p.z), c = here >= 0 && g.walk[here] ? here : nearest(g, p.x, p.z, 8);
+      s.ride = null;
+      if (r.at <= 0) s.trip = null;
+      if (c < 0) return;
+      settle(g, c, s.yaw, s.pitch, c === here ? [p.x, p.z] : undefined);
+      s.y = y;   // the eyes come after, as on any step
+      goOn();
+      if (!s.path && !s.ride && sight(g, c, s.yaw) < 3) s.face = openView(g, c, 14);   // a wall right ahead: turn away from it
+      return;
+    }
+    const [p] = place_(r.at), [ahead] = place_(Math.min(end, r.at + 1.2)), dx = ahead.x - p.x, dz = ahead.z - p.z, flat = Math.hypot(dx, dz);
+    s.x = p.x; s.z = p.z; s.h = p.y;
+    if (s.dragging || back) return;
+    if (flat > 0.2) s.yaw += turnTo(s.yaw, Math.atan2(-dx, -dz)) * Math.min(1, dt * 3.5);   // look where the steps go
+    s.pitch += (THREE.MathUtils.clamp(Math.atan2(ahead.y - p.y, Math.max(flat, 0.4)) * 0.5, -0.35, 0.2) - s.pitch) * Math.min(1, dt * 2);
+  }
+  /** Walking into a stair: is its foot or its head right here, and does one go its way? */
+  function intoStair(g: Grid, dx: number, dz: number) {
+    const s = st.current, len = Math.hypot(dx, dz) || 1;
+    for (const t of g.stairs) {
+      if (t.unit && t.unit !== s.open) continue;
+      const p = landing(t, g.key), ax = s.x - p.x, az = s.z - p.z, along = ax * p.dx + az * p.dz, aside = Math.abs(az * p.dx - ax * p.dz);
+      if (along > -0.4 && along < 0.9 && aside < 0.75 && (dx * p.dx + dz * p.dz) / len > 0.6) { climb(t, t.from === g.key); return; }
+    }
+  }
   const goTo = (to: WalkTo) => {
+    st.current.trip = null;
     if (to.at === 'door') home();
     else if (to.at === 'unit') stand(to.unit, to.side);
     else if (to.floorKey !== st.current.key) place(to.floorKey, st.current.x, st.current.z);   // the lift: same spot, other floor
@@ -245,7 +336,8 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
       }
       return null;
     };
-    const target = (cx: number, cy: number, withRay: boolean) => {
+    const floorAt = (y: number) => order.find((f) => Math.abs(slabY(f) - y) < 0.9) ?? null, up = new THREE.Vector3(0, 1, 0);
+    const target = (cx: number, cy: number, withRay: boolean): number | Away | 'shop' | null => {
       const r = el.getBoundingClientRect(), s = st.current, g = grids.current.get(s.key);
       if (!g) return null;
       ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
@@ -260,24 +352,38 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
           const c = hit.point.y < g.slab + 0.3 && hit.face && Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y) > 0.6 ? nearest(g, hit.point.x, hit.point.z, 3, g.reach) : -1;
           return inside(c) ? c : way.cell;
         }
+        const stair = latest.current.stairOf(hit.object);
+        if (stair) {   // up or down it; one that does not touch this floor: to its nearer end
+          if (stair.unit && stair.unit !== s.open) continue;
+          const height = (k: string) => Math.abs((order.find((f) => f.key === k) ? slabY(order.find((f) => f.key === k)!) : Infinity) - g.slab);
+          const to = stair.from === g.key ? stair.to : stair.to === g.key ? stair.from : height(stair.from) < height(stair.to) ? stair.from : stair.to, l = landing(stair, to);
+          return { floor: to, x: l.x, z: l.z };
+        }
         if (unit !== null) {   // through the door it is the way in; anywhere else on a shop opens its info
           const d = g.doors.find((k) => k.unit === unit && !k.own && Math.abs((hit.point.x - k.x) * -k.nz + (hit.point.z - k.z) * k.nx) < k.half && Math.abs((hit.point.x - k.x) * k.nx + (hit.point.z - k.z) * k.nz) < 0.6 && hit.point.y < g.slab + 2.3);
           const c = d ? nearest(g, d.x - d.nx * 1.3, d.z - d.nz * 1.3, 4) : -1;
           return c >= 0 && g.units[g.unit[c]] === unit ? c : 'shop' as const;
         }
         if (hit.face && Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y) > 0.6) p = hit.point;
+        if (p && p.y < g.slab - 1.2 && ray.ray.direction.y < 0) {   // lower than this floor: down through an opening, or through steps that take no clicks
+          const here = ray.ray.intersectPlane(new THREE.Plane(up, -s.h), new THREE.Vector3()), c = here ? cellAt(g, here.x, here.z) : -1, f = floorAt(p.y);
+          if (f && (c < 0 || Number.isNaN(g.h[c]))) return { floor: f.key, x: p.x, z: p.z };
+          p = here;
+        }
         break;
       }
       if (!p && way) return way.cell;
-      if (!p) { p = new THREE.Vector3(); if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -s.h), p)) return null; }
+      if (!p) { p = new THREE.Vector3(); if (!ray.ray.intersectPlane(new THREE.Plane(up, -s.h), p)) return null; }
       if (p.distanceTo(camera.position) > 120) return null;
       const c = nearest(g, p.x, p.z, 12, g.reach);
       return c < 0 ? null : c;
     };
-    const go = (c: number) => {
+    const go = (to: number | Away) => {
       const s = st.current, g = grids.current.get(s.key)!;
-      if (g.unit[c] >= 0) openUnit(g.units[g.unit[c]]);
-      walkTo(g, c);
+      s.trip = null;
+      if (typeof to === 'number') { if (g.unit[to] >= 0) openUnit(g.units[g.unit[to]]); walkTo(g, to); return; }
+      const legs = stairsTo(to);
+      if (legs?.length) { s.trip = { legs, goal: to }; goOn(); }
     };
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -292,14 +398,14 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
           const k = THREE.MathUtils.degToRad(camera.fov) / Math.max(200, el.clientHeight);
           const s = st.current;
           s.yaw += dx * k; s.pitch = THREE.MathUtils.clamp(s.pitch + dy * k, -1.25, 1.25);
-          s.dragging = true; s.fresh = null;
+          s.dragging = true; s.fresh = null; s.face = null;
           down.x = e.clientX; down.y = e.clientY;
           invalidate();
         }
         return;
       }
       if (e.pointerType !== 'mouse') return;
-      const c = st.current.path ? null : target(e.clientX, e.clientY, false);   // where a click would go
+      const c = st.current.path || st.current.ride ? null : target(e.clientX, e.clientY, false);   // where a click would go
       const g = grids.current.get(st.current.key);
       const was = ring.visible, x0 = ring.position.x, z0 = ring.position.z;
       if (typeof c === 'number' && g) { const [x, z] = centre(g, c); ring.position.set(x, g.h[c] + 0.03, z); ring.visible = true; }
@@ -310,18 +416,19 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
       if (!down || e.pointerId !== down.id) return;
       const tap = !down.moved && performance.now() - down.t < 700;
       down = null; st.current.dragging = false;
-      if (!tap) return;
+      if (!tap || st.current.ride) return;
       const c = target(e.clientX, e.clientY, true);
-      if (typeof c === 'number') go(c);
+      if (c !== null && c !== 'shop') go(c);
     };
     const onLeave = () => { if (!st.current.path && ring.visible) { ring.visible = false; invalidate(); } };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const s = st.current, g = grids.current.get(s.key);
-      if (!g) return;
-      s.path = null; s.fresh = null;
+      if (!g || s.ride) return;
+      s.path = null; s.trip = null; s.fresh = null;
       const d = -Math.sign(e.deltaY) * 1.0;
       for (let i = 0; i < 8; i++) tryMove(g, (-Math.sin(s.yaw) * d) / 8, (-Math.cos(s.yaw) * d) / 8);
+      intoStair(g, -Math.sin(s.yaw) * d, -Math.cos(s.yaw) * d);
       invalidate();
     };
     el.addEventListener('pointerdown', onDown); el.addEventListener('pointermove', onMove); el.addEventListener('pointerup', onUp);
@@ -372,27 +479,31 @@ export function WalkController({ root, floors, req, rooms, onAt }: {
     const side = (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0);
     const turn = (k.has('arrowleft') || k.has('q') ? 1 : 0) - (k.has('arrowright') || k.has('e') ? 1 : 0);
     s.yaw += turn * 1.8 * dt;
-    if (fwd || side || turn) s.fresh = null;
-    if (fwd || side) {
-      s.path = null; ring.visible = false;
-      const v = (k.has('shift') ? RUN : WALK) * dt, sn = Math.sin(s.yaw), cs = Math.cos(s.yaw);
-      tryMove(g, (-sn * fwd + cs * side) * v, (-cs * fwd - sn * side) * v);
+    if (fwd || side || turn) s.fresh = s.face = null;
+    if (s.face !== null && (s.path || s.ride)) s.face = null;
+    if (s.ride) onStair(s.ride, dt, fwd < 0);
+    else if (fwd || side) {
+      s.path = null; s.trip = null; ring.visible = false;
+      const v = (k.has('shift') ? RUN : WALK) * dt, sn = Math.sin(s.yaw), cs = Math.cos(s.yaw), dx = -sn * fwd + cs * side, dz = -cs * fwd - sn * side;
+      tryMove(g, dx * v, dz * v);
+      intoStair(g, dx, dz);
     } else if (s.path?.length) {
       const [tx, tz] = s.path[0], dx = tx - s.x, dz = tz - s.z, d = Math.hypot(dx, dz);
-      if (d < 0.06) { s.path.shift(); if (!s.path.length) { s.path = null; ring.visible = false; } }
+      if (d < 0.06) { s.path.shift(); if (!s.path.length) { s.path = null; ring.visible = false; if (s.trip) { const leg = s.trip.legs.shift(); if (leg) climb(leg.stair, leg.up); else s.trip = null; } } }
       else {
         const m = Math.min(d, GLIDE * dt);
-        if (!tryMove(g, (dx / d) * m, (dz / d) * m)) { s.path = null; ring.visible = false; }
+        if (!tryMove(g, (dx / d) * m, (dz / d) * m)) { s.path = null; s.trip = null; ring.visible = false; }
         else if (!s.dragging && d > 0.3) s.yaw += turnTo(s.yaw, Math.atan2(-dx, -dz)) * Math.min(1, dt * 2.5);   // look where you go
       }
     }
+    if (s.face !== null) { const by = turnTo(s.yaw, s.face); s.yaw += by * Math.min(1, dt * 3); s.pitch += (0 - s.pitch) * Math.min(1, dt * 3); if (Math.abs(by) < 0.01) s.face = null; }
     s.y += (s.h + EYE - s.y) * Math.min(1, dt * 8);   // up and down steps smoothly
-    watch(g);
+    if (!s.ride) watch(g);
     const fov = camera.aspect < 1 ? 76 : 62;
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
     camera.position.set(s.x, s.y, s.z);
     camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
-    if (k.size || s.path || Math.abs(s.h + EYE - s.y) > 0.002) invalidate();   // still going: one more picture
+    if (k.size || s.path || s.ride || s.face !== null || Math.abs(s.h + EYE - s.y) > 0.002) invalidate();   // still going: one more picture
   });
 
   return <><primitive object={ring} /><primitive object={ground} /></>;

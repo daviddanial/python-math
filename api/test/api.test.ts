@@ -581,8 +581,28 @@ run('API against seeded database', () => {
     const made = await post('/api/v1/units', { floorId: floor.id, unitNumber: 'G77', rentGross: 5000, shopType: 'bank' });
     expect(made.statusCode, made.body).toBe(201);
     expect((await unit('G77')).shopType).toBe('bank');
+    for (const kind of ['clothing', 'store']) {   // migration 009: men's and women's clothing together, and a store room
+      expect((await patch(`/api/v1/units/${u.id}`, { shopType: kind })).statusCode).toBe(200);
+      expect([(await unit('204')).shopType, await inStatus()]).toEqual([kind, kind]);
+    }
+    expect((await patch(`/api/v1/units/${u.id}`, { shopType: null })).statusCode).toBe(200);
     const gate = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'gate1', password: 'gate-password-1' } });
     expect((await app.inject({ method: 'PATCH', url: `/api/v1/units/${u.id}`, headers: { authorization: `Bearer ${gate.json().token}` }, payload: { shopType: 'bank' } })).statusCode).toBe(403);
+  });
+
+  it('an underground floor: listed below the ground floor, its units like any other; a floor without units of its own', async () => {
+    const floor = await post('/api/v1/floors', { floorKey: 'b1', name: 'Underground', sortOrder: -1 });
+    expect(floor.statusCode, floor.body).toBe(201);
+    const made = await post('/api/v1/units', { floorId: floor.json().id, unitNumber: 'U01', sizeM2: 24, rentGross: 0 });
+    expect(made.statusCode, made.body).toBe(201);
+    const list = (await get('/api/v1/floors')).json() as { floorKey: string; totalUnits: number }[];
+    expect(list[0]).toMatchObject({ floorKey: 'b1', totalUnits: 1 });
+    expect(list[1].floorKey).toBe('ground');
+    const layout = (await get('/api/v1/buildings/destabet/layout')).json() as { floors: { floorKey: string; units: string[] }[] };
+    expect(layout.floors[0]).toMatchObject({ floorKey: 'b1', units: ['U01'] });
+    // units joined into a bigger shop go; the floor stays, empty (the upper floor of the big shops)
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/units/${made.json().id}`, headers: auth() })).statusCode).toBe(204);
+    expect(((await get('/api/v1/buildings/destabet/layout')).json() as typeof layout).floors[0]).toMatchObject({ floorKey: 'b1', units: [] });
   });
 
   it('calendar endpoint', async () => {

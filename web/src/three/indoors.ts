@@ -9,6 +9,7 @@ import { addPatch } from './gpu';
  *    waits for them), and behind the glass a lit, empty room. Its back wall and a strip under the sign board have the
  *    unit's status colour. Walls that do not face a corridor show the room only. What a shop sells is shown for one shop
  *    at a time, the one a person stands in front of (three/rooms.ts, three/shops.ts);
+ *  - under the street: the stores' steel doors in plain walls (STORE);
  *  - ceilings: tiles and light panels; corridor floors: polished, with the panels mirrored in them.
  */
 /** A shop front on a corridor: panes of about 1.3 m, the door in the middle one. Painted below on every unit's box, and
@@ -20,6 +21,10 @@ export function frontOf(len: number) {   // door: metres from the wall's start t
   const bays = Math.max(1, Math.floor(len / FRONT.pane + 0.5)), bay = len / bays;
   return { bays, bay, door: bay >= 0.75 ? (Math.floor(bays * 0.5) + 0.5) * bay : -1 };
 }
+
+/** Under the street the rooms on a corridor are stores: a plain wall with a steel door in the same place, and a small blank board over it. */
+export const STORE = { high: 2.1, rim: 0.07, wall: [0.60, 0.59, 0.56] as [number, number, number], door: [0.30, 0.34, 0.37] as [number, number, number] };
+export const storeDoor = (len: number) => { const f = frontOf(len); return { mid: f.door, half: f.door < 0 ? 0 : Math.min(0.55, f.bay / 2 - 0.05) }; };
 
 const VISIT = { on: { value: 0 }, night: { value: 0 }, turn: { value: new THREE.Vector2(1, 0) }, head: { value: 3.4 } };
 
@@ -64,8 +69,8 @@ export function patchCorridor(m: THREE.Material, floors = true) {
           totalEmissiveRadiance += lamp * (visitPanel(vVisitP.xz, 0.012 + max(px.x, px.y)) * mix(1.35, 1.5, uVisitNight) + mix(0.27, 0.05, uVisitNight));
         } else if (${floors}) {
           vec3 r = reflect(normalize(vVisitP - cameraPosition), vec3(0.0, 1.0, 0.0));
-          float away = uVisitHead / max(r.y, 0.04), mirror = 0.1 + 0.9 * pow(1.0 - r.y, 4.0);
-          totalEmissiveRadiance += lamp * visitPanel(vVisitP.xz + r.xz * away, 0.03 + away * 0.016) * mirror * 1.6 * (1.0 - smoothstep(12.0, 34.0, away));
+          float away = uVisitHead / max(r.y, 0.04), mirror = 0.1 + 0.9 * pow(1.0 - r.y, 4.0), dull = step(vVisitP.y, -1.0);   // under the street: the stores' concrete
+          totalEmissiveRadiance += lamp * visitPanel(vVisitP.xz + r.xz * away, 0.03 + away * mix(0.016, 0.09, dull)) * mirror * mix(1.6, 0.35, dull) * (1.0 - smoothstep(12.0, 34.0, away));
         }
       }`);
   });
@@ -83,7 +88,8 @@ export function patchShops(m: THREE.Material) {
       if (uVisit > 0.5 && vWall.y > 0.4 && abs(vVisitN.y) < 0.5) {
         vec3 n = normalize(vVisitN), ray = normalize(vVisitP - cameraPosition), status = diffuseColor.rgb, lamp = visitLamp();
         float u = vWall.x, len = vWall.y, v = vWall.z, high = abs(vWall.w), seed = floor(visitHash(vec2(len, high)) * 90.0);
-        bool front = vWall.w > 0.0;
+        bool front = vWall.w > 0.0, store = high > 500.0;   // see wallsOf
+        if (store) high -= 1000.0;
         float px = fwidth(u) * 0.75 + 1e-4, py = fwidth(v) * 0.75 + 1e-4;
         // the room behind the glass: follow the eye to the wall, floor or ceiling it ends on
         float top = front ? min(high - 0.75, 2.75) : high - 0.05, left = front ? 0.0 : -4.0, right = front ? len : len + 4.0, deep = 4.4;
@@ -116,7 +122,18 @@ export function patchShops(m: THREE.Material) {
         room = mix(room * vec3(0.93, 0.98, 0.96), mix(vec3(0.50, 0.52, 0.53), vec3(0.10, 0.10, 0.13), uVisitNight), min(mirror * 1.1, 0.8));
         vec3 solid = vec3(0.0), own = vec3(0.0);
         float cover = 0.0;
-        if (front) {
+        if (store) {
+          float bays = max(1.0, floor(len / 1.3 + 0.5)), bay = len / bays, x = u - (floor(bays * 0.5) + 0.5) * bay, wide = min(0.55, bay * 0.5 - 0.05), is = step(0.75, bay);
+          float rim = is * (1.0 - smoothstep(wide + ${STORE.rim} - px, wide + ${STORE.rim} + px, abs(x))) * (1.0 - smoothstep(${STORE.high + STORE.rim} - py, ${STORE.high + STORE.rim} + py, v));
+          float door = is * (1.0 - smoothstep(wide - px, wide + px, abs(x))) * (1.0 - smoothstep(${STORE.high} - py, ${STORE.high} + py, v));
+          float board = is * (1.0 - smoothstep(0.22 - px, 0.22 + px, abs(x))) * visitIn(v, 2.26, 2.52, py), strip = visitIn(v, high - 0.1, high - 0.04, py);
+          solid = mix(vec3(0.30, 0.30, 0.29), vec3(${STORE.wall.map((v) => v.toFixed(3)).join(', ')}), smoothstep(0.12 - py, 0.12 + py, v));
+          solid = mix(mix(solid, vec3(0.14, 0.16, 0.18), rim), vec3(${STORE.door.map((v) => v.toFixed(3)).join(', ')}), door);
+          solid = mix(solid, vec3(0.62), door * visitIn(x, wide - 0.17, wide - 0.05, px) * visitIn(v, 1.02, 1.05, py));
+          solid = mix(mix(solid, vec3(0.88, 0.88, 0.86), board), status, strip);
+          own = status * strip * mix(0.35, 0.6, uVisitNight);
+          cover = 1.0;
+        } else if (front) {
           float bays = max(1.0, floor(len / 1.3 + 0.5)), bay = len / bays, b = floor(min(u, len - 1e-3) / bay), x = u - b * bay, edge = min(x, bay - x);
           float isDoor = step(abs(b - floor(bays * 0.5)), 0.4) * step(0.75, bay);
           float frame = max(1.0 - smoothstep(0.03 - px, 0.03 + px, edge), 1.0 - smoothstep(0.06 - px, 0.06 + px, min(u, len - u)));
@@ -145,10 +162,11 @@ export interface Wall { u0: number; len: number; y0: number; high: number; front
 
 /**
  * Finds the upright walls of a merged unit mesh and writes, for every corner, its place on its wall: metres from the
- * wall's start, the wall's length, metres from the floor, the wall's height (minus = not on a corridor).
- * `onCorridor(x, y, z)` says whether a spot just outside a wall is corridor floor. Returns the way most fronts run.
+ * wall's start, the wall's length, metres from the floor, the wall's height (minus = not on a corridor; 1000 more = on a
+ * corridor below the `street`: a store). `onCorridor(x, y, z)` says whether a spot just outside a wall is corridor floor.
+ * Returns the way most fronts run.
  */
-export function wallsOf(geometry: THREE.BufferGeometry, runs: { v0: number; v1: number }[], onCorridor: (x: number, y: number, z: number) => boolean): THREE.Vector2 {
+export function wallsOf(geometry: THREE.BufferGeometry, runs: { v0: number; v1: number }[], onCorridor: (x: number, y: number, z: number) => boolean, street = -Infinity): THREE.Vector2 {
   const P = geometry.getAttribute('position'), N = geometry.getAttribute('normal'), out = new Float32Array(P.count * 4);
   const along = new Map<number, number>();   // direction (degrees, 0 … 179) → metres of front
   for (const { v0, v1 } of runs) {
@@ -168,7 +186,7 @@ export function wallsOf(geometry: THREE.BufferGeometry, runs: { v0: number; v1: 
       const front = len > 0.9 && high > 2 && (at(0.5) || at(0.2) || at(0.8));
       for (const i of w.i) {
         const u = -w.nz * P.getX(i) + w.nx * P.getZ(i);
-        out[i * 4] = u - w.a; out[i * 4 + 1] = len; out[i * 4 + 2] = P.getY(i) - w.lo; out[i * 4 + 3] = front ? high : -high;
+        out[i * 4] = u - w.a; out[i * 4 + 1] = len; out[i * 4 + 2] = P.getY(i) - w.lo; out[i * 4 + 3] = front ? (w.lo < street ? high + 1000 : high) : -high;
       }
       if (front) { const deg = ((Math.round((Math.atan2(w.nx, -w.nz) * 180) / Math.PI) % 180) + 180) % 180; along.set(deg, (along.get(deg) ?? 0) + len); }
     }

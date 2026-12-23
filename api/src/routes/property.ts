@@ -8,8 +8,8 @@ import { splitVat } from '../lib/money.js';
 
 const unitNumber = z.string().regex(/^[0-9A-Z]{1,8}$/, 'Unit number: 1–8 digits/capital letters, e.g. 003 or 204');
 
-/** What a unit is shown as in the 3D person view (db/migrations/008_shop_type.sql, web/src/three/shopKinds.ts). */
-const SHOP_TYPES = ['barber', 'hair', 'beauty', 'nails', 'menswear', 'womenswear', 'lounge', 'bank', 'fastfood', 'office', 'empty'] as const;
+/** What a unit is shown as in the 3D person view (db/migrations/008 and 009, web/src/three/shopKinds.ts). */
+const SHOP_TYPES = ['barber', 'hair', 'beauty', 'nails', 'menswear', 'womenswear', 'clothing', 'lounge', 'bank', 'fastfood', 'office', 'store', 'empty'] as const;
 
 export async function vatRate(db: Db, companyId: string): Promise<number> {
   const { rows } = await db.query(

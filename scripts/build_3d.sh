@@ -99,15 +99,18 @@ else
 fi
 
 if [ -n "${FACADE_SPEC:-}" ] && [ "$FACADE_SPEC" != none ]; then
-  step "4b/8 Blender: architectural facade from $FACADE_SPEC (glass, aluminium, shop fronts, galleries, roof) + interior"
+  step "4b/8 Blender: architectural facade from $FACADE_SPEC (glass, aluminium, shop fronts, galleries, roof) + underground + interior"
   BL="$OUT/${BUILDING}.blend"
-  # interior_kit.py: atrium railings, columns, glass vault, marble corridors, entrance alley (when the spec has `interior:`)
+  # underground_kit.py: the sunken walk, its stairs from the street, the stores (when the plan has a floor below the street)
+  # interior_kit.py: atrium railings, columns, glass vault, marble corridors, entrance hall, stairs (when the spec has `interior:`)
   if [ -n "${BLENDER_PY:-}" ]; then
     "$BLENDER_PY" blender/facade_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
+    "$BLENDER_PY" blender/underground_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "$BLENDER_PY" blender/interior_kit.py --blend "$BL" --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "$BLENDER_PY" blender/stamp_and_export.py --blend "$BL" "$OUT/${BUILDING}_raw.glb" --building "$BUILDING"
   else
     "${BLENDER:-blender}" -b "$BL" -P blender/facade_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
+    "${BLENDER:-blender}" -b "$BL" -P blender/underground_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "${BLENDER:-blender}" -b "$BL" -P blender/interior_kit.py -- --layout "$OUT/layout.json" --spec "$FACADE_SPEC"
     "${BLENDER:-blender}" -b "$BL" -P blender/stamp_and_export.py -- "$OUT/${BUILDING}_raw.glb" --building "$BUILDING"
   fi

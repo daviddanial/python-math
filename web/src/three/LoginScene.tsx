@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { Building, type DisplayStatus } from './Building';
+import { patchGround } from './ground';
 import { Lights, receiveAir } from './light';
 import { Picture } from './Picture';
 import { ModelProgress, Stage } from './Stage';
@@ -15,14 +16,12 @@ const SHOWCASE: Record<string, string> = {
 const LIT_KEYS: DisplayStatus[] = ['free', 'occupied', 'rent_due_soon', 'rent_overdue', 'contract_expired', 'under_maintenance'];
 const litKey = (unit: string) => { let h = 0; for (const ch of unit) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return LIT_KEYS[h % LIT_KEYS.length]; };
 
-/** Frames the whole building from the scene bounds: camera front-right-above, orbit target at the model centre. */
-function AutoFrame({ loaded }: { loaded: boolean }) {
-  const scene = useThree((s) => s.scene), camera = useThree((s) => s.camera), invalidate = useThree((s) => s.invalidate);
+/** Frames the building (`box`: what stands above the ground): camera front-right-above, orbit target at the model centre. */
+function AutoFrame({ box }: { box: THREE.Box3 | null }) {
+  const camera = useThree((s) => s.camera), invalidate = useThree((s) => s.invalidate);
   const controls = useThree((s) => s.controls) as { target: THREE.Vector3; update: () => void } | null;
   useEffect(() => {
-    if (!loaded) return;
-    const box = new THREE.Box3().setFromObject(scene);
-    if (box.isEmpty()) return;
+    if (!box || box.isEmpty()) return;
     const c = box.getCenter(new THREE.Vector3());
     const sz = box.getSize(new THREE.Vector3());
     const r = Math.hypot(sz.x, sz.y, sz.z) / 2;
@@ -35,27 +34,27 @@ function AutoFrame({ loaded }: { loaded: boolean }) {
     camera.lookAt(c.x, ty, c.z);
     if (controls) { controls.target.set(c.x, ty, c.z); controls.update(); }
     invalidate();
-  }, [loaded, scene, camera, controls, invalidate]);
+  }, [box, camera, controls, invalidate]);
   return null;
 }
 
 /** A quiet piece of ground that fades out: the building stands on something, with its own shadow round its foot. */
-function Ground({ loaded }: { loaded: boolean }) {
+function Ground({ box }: { box: THREE.Box3 | null }) {
   const scene = useThree((s) => s.scene), invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
-    if (!loaded) return;
-    const box = new THREE.Box3().setFromObject(scene), c = box.getCenter(new THREE.Vector3()), r = Math.hypot(box.max.x - box.min.x, box.max.z - box.min.z) / 2;
+    if (!box) return;
+    const c = box.getCenter(new THREE.Vector3()), r = Math.hypot(box.max.x - box.min.x, box.max.z - box.min.z) / 2;
     const g = new THREE.RingGeometry(0.01, r * 1.7, 64, 12).rotateX(-Math.PI / 2), p = g.getAttribute('position'), col = new Float32Array(p.count * 4);
     for (let i = 0; i < p.count; i++) col.set([1, 1, 1, 1 - THREE.MathUtils.smoothstep(Math.hypot(p.getX(i), p.getZ(i)) / r, 0.95, 1.7)], i * 4);
     g.setAttribute('color', new THREE.BufferAttribute(col, 4));
-    const m = new THREE.MeshLambertMaterial({ color: '#cfdbe8', vertexColors: true, transparent: true, depthWrite: false });
-    receiveAir(m);
+    const m = new THREE.MeshLambertMaterial({ color: '#cfdbe8', vertexColors: true, transparent: true });
+    receiveAir(m); patchGround(m);
     const mesh = new THREE.Mesh(g, m);
     mesh.position.set(c.x, box.min.y - 0.05, c.z); mesh.receiveShadow = true; mesh.renderOrder = -10; mesh.raycast = () => {};
     scene.add(mesh);
     invalidate();
     return () => { mesh.removeFromParent(); g.dispose(); m.dispose(); };
-  }, [loaded, scene, invalidate]);
+  }, [box, scene, invalidate]);
   return null;
 }
 
@@ -68,7 +67,7 @@ function OneTurn({ on, onDone }: { on: boolean; onDone: () => void }) {
 
 /** The login's live 3D building (lazy-loaded so the sign-in form paints before three.js arrives). */
 export default function LoginScene({ url }: { url: string }) {
-  const [loaded, setLoaded] = useState(false);
+  const [box, setBox] = useState<THREE.Box3 | null>(null), loaded = !!box;
   const [turning, setTurning] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [showStatus, setShowStatus] = useState<Record<string, DisplayStatus>>({});
   return (
@@ -78,12 +77,12 @@ export default function LoginScene({ url }: { url: string }) {
         <Building url={url} status={showStatus} palette={SHOWCASE} selected={null} cutawayAbove={null} hideShell={false} onPick={() => {}} look="soft"
           onInfo={(i) => {
             if (i.modelUnits.length) {
-              setLoaded(true);
+              setBox(i.above);
               setShowStatus((s) => Object.keys(s).length ? s : Object.fromEntries(i.modelUnits.map((u) => [u, litKey(u)])));
             }
           }} />
-        <AutoFrame loaded={loaded} />
-        <Ground loaded={loaded} />
+        <AutoFrame box={box} />
+        <Ground box={box} />
         <OrbitControls makeDefault enablePan={false} enableZoom autoRotate={turning && loaded} autoRotateSpeed={0.5} />
         <OneTurn on={turning && loaded} onDone={() => setTurning(false)} />
         <Picture />

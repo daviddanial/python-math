@@ -215,6 +215,8 @@ export function enhanceFacadeMaterials(materials: THREE.MeshStandardMaterial[], 
     } else if (n === 'MAT_SLAB_EDGE' || n === 'MAT_SHOP_FASCIA') {
       m.color.set('#222428'); m.roughness = 0.78; m.metalness = 0.05;
       patchWorldTex(m, 'conc', facadeTexState.concrete.map, facadeTexState.concrete.ready, 5.5, 0.82);
+    } else if (n === 'MAT_STEEL') {   // brushed stainless: a bare mirror of the sky looked painted blue
+      m.color.set('#cdd0d2'); m.roughness = 0.34; m.metalness = 0.55;
     } else if (n === 'MAT_SOFFIT_COPPER') {
       m.color.set('#7c4d35'); m.roughness = 0.36; m.metalness = 0.45;
     } else if (n === 'MAT_SHOP_INTERIOR') {

@@ -3,7 +3,8 @@
 CSV columns (header row required; extra columns are ignored):
   floor_key    ground | 1 | 2 ... | b1 (basement)
   floor_name   e.g. "Ground Floor" (used only when the floor is created)
-  unit_number  exactly as on the door / in the lease: 1-8 digits or capital letters (e.g. 003, G12, 2A)
+  unit_number  exactly as on the door / in the lease: 1-8 digits or capital letters (e.g. 003, G12, 2A);
+               empty = only the floor (all its rooms belong to shops of the floor below)
   size_m2      optional, >= 1
   rent_gross   monthly rent in ETB incl. VAT (0 if not rented out yet)
 
@@ -19,18 +20,21 @@ import sys
 import urllib.error
 import urllib.request
 
-API, TOKEN, BUILDING = os.environ["API_URL"], os.environ["TOKEN"], os.environ["BUILDING"]
+API, TOKEN, BUILDING = (os.environ.get(k, "") for k in ("API_URL", "TOKEN", "BUILDING"))   # set by scripts/import_units.sh
 FLOOR_RE = re.compile(r"^(ground|b?[0-9]{1,2})$")
 UNIT_RE = re.compile(r"^[0-9A-Z]{1,8}$")
 
 
-def call(method, path, body=None):
-    req = urllib.request.Request(API + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"authorization": "Bearer " + TOKEN, "content-type": "application/json"})
+def call(method, path, body=None, ok=()):
+    """One API request. `ok`: answers to give back as their number instead of stopping (e.g. 409 = the unit has a lease)."""
+    head = {"authorization": "Bearer " + TOKEN, **({} if body is None else {"content-type": "application/json"})}
+    req = urllib.request.Request(API + path, method=method, data=None if body is None else json.dumps(body).encode(), headers=head)
     try:
         with urllib.request.urlopen(req) as r:
-            return json.loads(r.read() or b"null")
+            return r.status if ok else json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
+        if e.code in ok:
+            return e.code
         sys.exit(f"API {method} {path} -> {e.code}: {e.read().decode()[:300]}")
 
 
@@ -43,7 +47,7 @@ def main():
     apply = "--apply" in sys.argv
     if len(args) != 1:
         sys.exit(__doc__)
-    rows, errors = [], []
+    rows, errors, only_floors = [], [], {}
     with open(args[0], newline="", encoding="utf-8-sig") as fh:
         for i, r in enumerate(csv.DictReader(fh), start=2):
             r = {k.strip().lower(): (v or "").strip() for k, v in r.items() if k}
@@ -52,6 +56,9 @@ def main():
             fk, num = r.get("floor_key", "").lower(), r.get("unit_number", "").upper()
             if not FLOOR_RE.match(fk):
                 errors.append(f"line {i}: floor_key '{fk}' must be ground, 1, 2 ... or b1")
+            if fk and not num and FLOOR_RE.match(fk):          # a floor without units of its own
+                only_floors[fk] = r.get("floor_name") or f"Floor {fk}"
+                continue
             if not UNIT_RE.match(num):
                 errors.append(f"line {i}: unit_number '{num}' must be 1-8 digits/capital letters (no spaces or dashes)")
             try:
@@ -81,6 +88,7 @@ def main():
     for r in rows:
         if r["floor_key"] not in floors and r["floor_key"] not in new_floors:
             new_floors[r["floor_key"]] = r["floor_name"]
+    new_floors.update({fk: name for fk, name in only_floors.items() if fk not in floors and fk not in new_floors})
     plan_units, notes = [], []
     for r in rows:
         u = units.get(r["unit"])

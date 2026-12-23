@@ -11,7 +11,8 @@ Produces (MASTER_PROMPT_v2 §9.1):
   └─ FLR_<key>              kind=floor, floor_key   (empty at floor elevation)
      ├─ SLAB_<key>[_n]      floor slab (pieces around an open atrium), material MAT_FLR_<key> (click → floor)
      ├─ COMMON_<key>_<n>    corridors/common areas (click → floor)
-     └─ UNIT_<number>       kind=unit, unit_number (string), material MAT_UNIT_<number>
+     └─ UNIT_<number>       kind=unit, unit_number (string), material MAT_UNIT_<number>; part_of = the unit it belongs
+                            to when a shop has a second floor (then it is no unit of its own in the app)
 --reference imports an AI image-to-3D blockout into a REF collection (excluded from export) for visual comparison.
 Rough layouts (cad/rough_to_layout.py, no AutoCAD) also get SHELL_Photo_<facing> planes textured with the
 straightened facade photos, and extras geometry_source="rough" on BLD_ so the apps can say "approximate layout".
@@ -140,13 +141,15 @@ def main():
     slab_t, unit_h = layout["slab_thickness_m"], layout["unit_height_m"]
     bld = empty(f"BLD_{code.upper()}", props={"kind": "building", "building_id": code, "schema_version": layout["schema_version"],
                                                  "geometry_source": layout.get("geometry_source", "cad")})
+    if layout.get("left_out"):   # units of the app without a room in this plan (rough_to_layout init): tools/validate.mjs lets them pass
+        bld["left_out"] = json.dumps(layout["left_out"], separators=(",", ":"))
     common_mat = material("MAT_COMMON", (0.82, 0.82, 0.8, 1))
 
     top = 0.0
     for f in layout["floors"]:
         k = f["key"]
         z = f["elevation_m"]
-        flr = empty(f"FLR_{k.capitalize() if k == 'ground' else k}", bld, z,
+        flr = empty(f"FLR_{k.capitalize() if k == 'ground' else k.upper()}", bld, z,          # FLR_Ground, FLR_1, FLR_B1
                     {"kind": "floor", "floor_key": k, "building_id": code, "clickable": True, "floor_name": f["name"]})
         slab_mat = material(f"MAT_FLR_{k}", (0.68, 0.7, 0.74, 1))
         for i, poly in enumerate(f.get("slabs") or [f["footprint"]]):   # several pieces when a floor has an open atrium
@@ -157,13 +160,15 @@ def main():
             n = u["number"]
             prism(f"UNIT_{n}", u.get("polygon_inset") or u["polygon"], slab_t, unit_h,
                   material(f"MAT_UNIT_{n}", (0.8, 0.8, 0.8, 1)), flr,
-                  {"kind": "unit", "unit_number": str(n), "floor_key": k, "building_id": code, "clickable": True})
+                  {"kind": "unit", "unit_number": str(n), "floor_key": k, "building_id": code, "clickable": True,
+                   # a shop on two floors: the upper part belongs to the unit below (rough_spec `part_of`), and how its front looks
+                   **{key: str(u[key]) for key in ("part_of", "use") if u.get(key)}})
         top = max(top, z + layout["floor_to_floor_m"])
 
     glass = material("MAT_SHELL_GLASS", (0.55, 0.7, 0.85, 0.18), roughness=0.1)
     roof_mat = material("MAT_SHELL_ROOF", (0.35, 0.36, 0.4, 1))
     shell_props = {"kind": "shell", "clickable": False}
-    ground = layout["floors"][0]
+    ground = next((f for f in layout["floors"] if f["elevation_m"] > -0.01), layout["floors"][0])
     if layout.get("shell_segments"):   # stepped massing, e.g. a podium with a tower on part of it (rough_to_layout)
         for i, seg in enumerate(layout["shell_segments"]):
             prism("SHELL_Facade" if i == 0 else f"SHELL_Facade_{i + 1}", seg["polygon"], seg["z0"], seg["z1"] - seg["z0"], glass, bld, shell_props)

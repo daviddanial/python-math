@@ -46,7 +46,8 @@
       "pottedPlant": {"source": "khronos", "file": "DiffuseTransmissionPlant.glb", "author": "Rico Cilliers; materials by Eric Chadwick (Diffuse Transmission Plant)", "licence": "CC BY 4.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DiffuseTransmissionPlant", "high": 0.6, "without": ["firefly"], "keep": {"leaves": 1900, "pot": 260, "dirt": 90}}
     },
     "shoes": {
-      "sneaker": {"source": "khronos", "file": "MaterialsVariantsShoe.glb", "author": "Shopify (Materials Variants Shoe)", "licence": "CC BY 4.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MaterialsVariantsShoe", "long": 0.29, "tris": 900, "turn": 90, "hue": [180, 240]}
+      "sneaker": {"source": "khronos", "file": "MaterialsVariantsShoe.glb", "author": "Shopify (Materials Variants Shoe)", "licence": "CC BY 4.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MaterialsVariantsShoe", "long": 0.29, "tris": 900, "turn": 90, "hue": [180, 240]},
+      "sneakerFar": {"source": "khronos", "file": "MaterialsVariantsShoe.glb", "author": "Shopify (Materials Variants Shoe)", "licence": "CC BY 4.0", "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MaterialsVariantsShoe", "long": 0.29, "tris": 200, "turn": 90, "hue": [180, 240], "note": "the same shoe for full shelves"}
     }
   }
 }
