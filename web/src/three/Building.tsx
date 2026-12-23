@@ -22,11 +22,17 @@ export type CameraPreset = 'hero' | 'entrance' | 'corner' | 'tower' | 'top';
 export interface CameraPresetReq { id: CameraPreset; seq: number }
 
 export type { Pick } from './model';
-export interface MapLink { modelUnit: string; unitId: string | null; unitNumber: string | null; hidden: boolean }
-export interface MapShape { id: string; unitId: string; unitNumber: string; floorKey: string; kind: 'room' | 'shelf' | 'area'; points: [number, number][]; baseY: number; height: number }
+/** A piece of the model shown as another unit, or off the map. shapeId: that drawing stands in its place and has its shop front. */
+export interface MapLink { modelUnit: string; unitId: string | null; unitNumber: string | null; hidden: boolean; shapeId?: string }
+export interface MapShape { id: string; unitId: string; unitNumber: string; floorKey: string; kind: 'room' | 'shelf' | 'area'; points: [number, number][]; baseY: number; height: number; drawnOnly?: boolean }
+/** Something a drawing lies on: a piece of the model or an earlier drawing ("shape:<id>"), the unit it shows, how much of it
+ *  is covered (0 to 1) and how much of the drawing that is. */
+export interface Under { key: string; unit: string; share: number; of: number }
 export interface Draft { floorKey: string; points: [number, number][]; baseY: number; height: number }
 /** Click on a floor while drawing: the point in that floor's own frame (x, z) and the slab top (y). */
 export type FloorPoint = { floorKey: string; x: number; z: number; slabTop: number };
+/** The pencil on the plan: pressed, moved, let go. */
+export interface Pencil { down: (p: FloorPoint) => void; move: (p: FloorPoint) => void; up: () => void }
 export type DisplayStatus = 'free' | 'occupied' | 'rent_due_soon' | 'rent_overdue' | 'contract_expired' | 'under_maintenance' | 'unknown';
 /** What the mouse is over (x, y inside the 3D view), for the small card beside the pointer. */
 export type Hover = { unitNumber: string; floorKey: string; status: DisplayStatus; x: number; y: number };
@@ -46,7 +52,7 @@ export const LOOKS: { id: Look; label: string; bg: string; back: string }[] = [
   { id: 'night', label: 'Night', bg: NIGHT_BG, back: NIGHT_BG },
 ];
 const NAVY = '#1b2c52';
-const NO_LINKS: MapLink[] = [], NO_SHAPES: MapShape[] = [], NO_KINDS: Record<string, ShopKind> = {};   // always the same empty lists: a new one each time would redo the work that depends on them
+const NO_LINKS: MapLink[] = [], NO_SHAPES: MapShape[] = [], NOTHING: Under[] = [], NO_KINDS: Record<string, ShopKind> = {};   // always the same empty lists: a new one each time would redo the work that depends on them
 /** Map editor tints: blue keeps its number, amber joins it, red goes off the map. */
 const MARK = { keep: '#2563eb', join: '#f59e0b', remove: '#dc2626' } as const;
 const WHITE = new THREE.Color('#ffffff'), SLAB_BLUE = new THREE.Color('#24375f');
@@ -89,12 +95,12 @@ function DraftMesh({ d, overlayY }: { d: Draft; overlayY: number }) {
   const y = Math.max(d.baseY + 0.03, overlayY);
   const line = useMemo(() => new THREE.BufferGeometry().setFromPoints(
     [...d.points, ...(d.points.length > 2 ? [d.points[0]] : [])].map(([x, z]) => new THREE.Vector3(x, y, z))), [d, y]);
-  const geo = useMemo(() => (d.points.length > 2 ? shapeGeometry(d.points, d.height) : null), [d]);
+  const geo = useMemo(() => (d.points.length > 2 ? shapeGeometry(d.points, 0.02) : null), [d]);
   const outline = useMemo(() => { const l = new THREE.Line(line, new THREE.LineBasicMaterial({ color: '#d97706' })); l.raycast = () => {}; return l; }, [line]);
   return (
     <group raycast={() => null}>
-      {geo && <mesh geometry={geo} position={[0, d.baseY + 0.01, 0]} raycast={() => null}>
-        <meshStandardMaterial color="#f5b700" transparent opacity={0.45} depthWrite={false} /></mesh>}
+      {geo && <mesh geometry={geo} position={[0, y - 0.02, 0]} raycast={() => null}>
+        <meshBasicMaterial color="#f5b700" transparent opacity={0.4} depthWrite={false} /></mesh>}
       <primitive object={outline} />
       {d.points.map(([x, z], i) => (
         <mesh key={i} position={[x, y + 0.02, z]} raycast={() => null}>
@@ -102,6 +108,45 @@ function DraftMesh({ d, overlayY }: { d: Draft; overlayY: number }) {
         </mesh>
       ))}
     </group>
+  );
+}
+
+/** The plan while somebody draws: an unseen sheet over the floor, at the height of the grid. Every click on it counts, exactly
+ *  under the mouse, also beside the slab. What a click would make is shown before it is made (computers only). */
+const SHEET = new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2);
+function PlanSheet({ floor, draft, ghost, onGhost, onPoint, onDrag, pencil }: {
+  floor: { key: string; obj: THREE.Object3D; box: THREE.Box3; slabTop: number }; draft: Draft | null;
+  ghost?: (p: FloorPoint, from?: FloorPoint) => [number, number][] | null; onGhost?: (points: [number, number][] | null, x: number, y: number) => void;
+  onPoint: (p: FloorPoint) => void; onDrag?: (a: FloorPoint, b: FloorPoint) => void; pencil?: Pencil;
+}) {
+  const [maybe, setMaybe] = useState<[number, number][] | null>(null), pressed = useRef<{ p: FloorPoint; x: number; y: number } | null>(null), y = floor.box.max.y + 0.06;
+  const show = (points: [number, number][] | null, e?: ThreeEvent<PointerEvent>) => { setMaybe(points); onGhost?.(points, e?.nativeEvent.offsetX ?? 0, e?.nativeEvent.offsetY ?? 0); };
+  useEffect(() => { show(null); return () => onGhost?.(null, 0, 0); }, [draft, onGhost]);
+  const at = (e: { point: THREE.Vector3 }): FloorPoint => {
+    const p = floor.obj.worldToLocal(e.point.clone());
+    return { floorKey: floor.key, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100, slabTop: floor.slabTop };
+  };
+  const far = (e: ThreeEvent<PointerEvent>) => !!pressed.current && Math.hypot(e.nativeEvent.offsetX - pressed.current.x, e.nativeEvent.offsetY - pressed.current.y) > 6;
+  return (
+    <>
+      <mesh geometry={SHEET} visible={false} position={[(floor.box.min.x + floor.box.max.x) / 2, y, (floor.box.min.z + floor.box.max.z) / 2]}
+        onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if (!pencil && e.delta <= 6) onPoint(at(e)); }}
+        onPointerDown={(e: ThreeEvent<PointerEvent>) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          if (!e.nativeEvent.isPrimary) { pressed.current = null; pencil?.up(); show(null); return; }   // a second finger: zooming, not drawing
+          if (pencil) pencil.down(at(e)); else pressed.current = { p: at(e), x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY };
+        }}
+        onPointerMove={(e: ThreeEvent<PointerEvent>) => {
+          if (pencil) { pencil.move(at(e)); return; }
+          if (!(e.nativeEvent.buttons & 1)) pressed.current = null;   // let go outside the picture
+          if (e.nativeEvent.pointerType !== 'mouse' && !far(e)) return;
+          show(ghost?.(at(e), onDrag && far(e) ? pressed.current!.p : undefined) ?? null, e);
+        }}
+        onPointerUp={(e: ThreeEvent<PointerEvent>) => { if (pencil) pencil.up(); else if (onDrag && far(e)) onDrag(pressed.current!.p, at(e)); pressed.current = null; }}
+        onPointerOut={() => show(null)} />
+      {maybe ? <DraftMesh d={{ floorKey: floor.key, points: maybe, baseY: floor.slabTop, height: 1 }} overlayY={y} /> : draft && <DraftMesh d={draft} overlayY={y} />}
+    </>
   );
 }
 
@@ -134,8 +179,8 @@ function useReady(object: THREE.Object3D, onReady?: () => void) {
 }
 
 export function Building({ url, status, selected, cutawayAbove, hideShell, onPick, onInfo, palette = STATUS_COLORS,
-  links = NO_LINKS, shapes = NO_SHAPES, draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null,
-  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover, onShown, kinds = NO_KINDS, nightFactor, cameraPreset = null }: {
+  links = NO_LINKS, shapes = NO_SHAPES, draft = null, onFloorPoint, onFloorDrag, pencil, ghost, onGhost, look = 'soft', planFloor = null,
+  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover, onShown, onUnder, kinds = NO_KINDS, nightFactor, cameraPreset = null }: {
   look?: Look;
   nightFactor?: number;          // optional continuous dusk/night factor (0 = day .. 1 = night) driven by time-of-day slider
   cameraPreset?: CameraPresetReq | null; // one-click smooth camera preset (Hero, Entrance, Tower, Top)
@@ -143,6 +188,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   onWalk?: (floorKey: string, unit: string | null, open: string | null, example: ShopKind | null) => void; // the floor the walk is on, the unit one is in, the one that is open (in front of one, or the same) and what that is shown as while nobody has said more
   kinds?: Record<string, ShopKind>; // the business in a unit, seen when one stands in front of it; not in here = an example (three/shopKinds.ts)
   onSides?: (sides: Side[]) => void; // the chosen unit can be seen in person from here (its doors, inside), the best place first
+  onUnder?: (list: Under[]) => void; // map editor: what the drawing lies on, most of it first
   onShown?: () => void;          // the building is on the screen: what only makes it better may come now (clips, surroundings)
   onHover?: (h: Hover | null) => void; // the unit under the mouse (computers only); without it nothing lights up
   planFloor?: string | null;     // drawing: look straight down on this floor, with a 1 m grid
@@ -150,9 +196,10 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   shapes?: MapShape[];           // outlines drawn in the 3D editor (closed alley, shelves, extra area)
   draft?: Draft | null;          // the outline being drawn right now
   onFloorPoint?: (p: FloorPoint) => void; // drawing mode: clicks give floor points instead of picks
-  onFloorPointerDown?: (p: FloorPoint) => void;  // pencil tool: press on the floor
-  onFloorPointerMove?: (p: FloorPoint) => void;  // pencil tool: drag across the floor
-  onFloorPointerUp?: () => void;
+  onFloorDrag?: (a: FloorPoint, b: FloorPoint) => void; // on the plan: pressed at one point, let go at another
+  pencil?: Pencil;               // on the plan: the outline is drawn by hand instead
+  ghost?: (p: FloorPoint, from?: FloorPoint) => [number, number][] | null; // on the plan: what a click here would make (from = being dragged)
+  onGhost?: (points: [number, number][] | null, x: number, y: number) => void; // the same, for the words beside the mouse
   labels?: boolean;              // red unit numbers (+ floor names) shown on the 3D model
   marks?: Record<string, 'keep' | 'join' | 'remove'>; // map editor: pieces tinted (key = model piece or "shape:<id>")
   floorNames?: Record<string, string>;
@@ -163,7 +210,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   cutawayAbove: string | null;   // hide floors above this floor key (null = show all)
   hideShell: boolean;            // hide facade/roof so interior units are visible
   onPick: (p: Pick | null) => void;
-  onInfo?: (info: { geometrySource: string; modelUnits: string[]; hasFacade: boolean; above: THREE.Box3; place: Partial<Place> }) => void; // "rough" = no-AutoCAD approximate layout (cad/rough_to_layout.py); above = the building without what is under the street
+  onInfo?: (info: { geometrySource: string; modelUnits: string[]; parts: Record<string, string>; hasFacade: boolean; above: THREE.Box3; place: Partial<Place> }) => void; // "rough" = no-AutoCAD approximate layout (cad/rough_to_layout.py); above = the building without what is under the street
 }) {
   const walking = !!walk;
   const nf = nightFactor ?? (look === 'night' ? 1 : 0);
@@ -176,10 +223,20 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   const linkOf = useMemo(() => new Map(links.map((l) => [l.modelUnit, l])), [links]);
   /** The piece a unit is known by: a shop on two floors is its piece on the lower one. */
   const base = (piece: string) => model.partOf.get(piece) ?? piece;
+  /** What the map editor says about a piece. The upper floor of a shop goes with the shop, unless it has a line of its own. */
+  const linkFor = (piece: string) => linkOf.get(piece) ?? linkOf.get(base(piece));
   /** The unit a model piece shows: its own number, the unit it was linked to, or null = hidden. */
-  const shownAs = (piece: string) => { const l = linkOf.get(base(piece)); return l ? (l.hidden ? null : l.unitNumber) : base(piece); };
+  const shownAs = (piece: string) => { const l = linkFor(piece); return l ? (l.hidden ? null : l.unitNumber) : base(piece); };
+  /** What was clicked, as the unit it is now: merged, drawn, or none (off the map). */
+  const asUnit = (p: Pick | null): Pick | null => {
+    if (p?.kind !== 'unit' || p.shapeId) return p;
+    const by = linkFor(p.unitNumber)?.shapeId, s = by ? shapes.find((x) => x.id === by) : null;
+    if (s) return { kind: 'unit', unitNumber: s.unitNumber, floorKey: s.floorKey, shapeId: s.id };   // the shop front of a place where a drawing stands now
+    const u = shownAs(p.unitNumber);
+    return u ? { ...p, unitNumber: u, modelUnit: base(p.unitNumber) } : null;
+  };
 
-  useEffect(() => { onInfo?.({ geometrySource: model.geometrySource, modelUnits: [...model.pieces.keys()].filter((p) => !model.partOf.has(p)), hasFacade: model.hasFacade, above: model.above, place: model.place }); }, [model]);
+  useEffect(() => { onInfo?.({ geometrySource: model.geometrySource, modelUnits: [...model.pieces.keys()].filter((p) => !model.partOf.has(p)), parts: Object.fromEntries(model.partOf), hasFacade: model.hasFacade, above: model.above, place: model.place }); }, [model]);
   useLayoutEffect(() => { digOut(model.opening); invalidate(); return () => digOut([]); }, [model, invalidate]);   // the street has a hole where the underground floor lies open
 
   useLayoutEffect(() => {   // once per view: what the materials can do beyond three.js + Nano Banana world-space PBR textures
@@ -263,17 +320,20 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     if (night && !isSel && !onSelFloor) model.units.paint(piece, c, c, (walking ? 0.03 : 0.28) + over * 2);
     else model.units.paint(piece, c, WHITE, (isSel ? 0.22 : onSelFloor && !walking ? 0.08 : 0) + over);
   };
-  const latest = useRef({ paint, shownAs, onHover, status });
-  latest.current = { paint, shownAs, onHover, status };
+  const latest = useRef({ paint, shownAs, asUnit, onHover, status });
+  latest.current = { paint, shownAs, asUnit, onHover, status };
   useLayoutEffect(() => { for (const p of model.pieces.keys()) paint(p); invalidate(); }, [model, status, selected, palette, linkOf, look, marks, walking, invalidate]);
 
   // ---------- units one can go into (three/rooms.ts): the model's own, merged ones, and rooms drawn in the map editor
-  const drawnFor = useRef<{ model: BuildingModel; shapes: MapShape[] } | null>(null);
+  const drawnFor = useRef<{ model: BuildingModel; shapes: MapShape[]; links: MapLink[] } | null>(null);
   const rooms = () => {
-    if (drawnFor.current?.model !== model || drawnFor.current.shapes !== shapes) {
-      drawnFor.current = { model, shapes };
+    if (drawnFor.current?.model !== model || drawnFor.current.shapes !== shapes || drawnFor.current.links !== links) {
+      drawnFor.current = { model, shapes, links };
+      // a room drawn in the place of shops has their shop fronts, and their doors to the street or the gallery
+      const fronts = (s: MapShape) => [...model.pieces].filter(([k, p]) => p.floorKey === s.floorKey && linkFor(k)?.shapeId === s.id).map(([k]) => k);
       model.rooms.drawn(shapes.filter((s) => s.kind === 'room' && model.floors.has(s.floorKey)).map((s) => ({ key: `shape:${s.id}`, floorKey: s.floorKey, geometry: shapeGeometry(s.points, s.height),
-        matrix: model.floors.get(s.floorKey)!.obj.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, s.baseY + 0.005, 0)) })));
+        matrix: model.floors.get(s.floorKey)!.obj.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, s.baseY + 0.005, 0)),
+        fronts: fronts(s), doors: fronts(s).flatMap((k) => model.rooms.doorsAt(k)) })));
     }
     return model.rooms;
   };
@@ -324,7 +384,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     ways: (floorKey) => ({ ...rooms().ways(floorKey, unitOfKey), stairs: model.stairs.filter((s) => s.from === floorKey || s.to === floorKey) }),
     stairOf: (o) => model.stairOf(o),
     open: openRoom,
-    unitOf: (o) => { const p = resolvePick(o); return p?.kind !== 'unit' ? null : p.shapeId ? p.unitNumber : shownAs(p.unitNumber); },
+    unitOf: (o) => { const p = asUnit(resolvePick(o)); return p?.kind === 'unit' ? p.unitNumber : null; },
     door: (unit, side) => {
       const all = doorsOf(unit), want = side === 'in' ? (floorOrder(all[0]?.floorKey ?? '1') <= 0 ? 'front' : 'corridor') : side, list = all.filter((x) => x.side === want), f0 = list[0] ?? all[0];
       // a wide shop has several doors to the street: the one nearest to the middle of them
@@ -346,7 +406,15 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     onSides(floorOrder(doors[0].floorKey) >= 3 ? ['in', ...out.reverse()] : [...out, 'in']);
   }, [selected, model, linkOf, shapes, !marks]);
 
-  const drawing = !!(onFloorPoint || onFloorPointerDown);
+  useEffect(() => {   // the map editor: what the drawing lies on
+    if (!onUnder) return;
+    const f = draft && draft.points.length > 2 ? model.floors.get(draft.floorKey) : null;
+    if (!draft || !f) { onUnder(NOTHING); return; }
+    const line = draft.points.map(([x, z]): [number, number] => { const v = f.obj.localToWorld(new THREE.Vector3(x, 0, z)); return [v.x, v.z]; });
+    onUnder(rooms().under(draft.floorKey, line).flatMap((u) => { const unit = unitOfKey(u.key); return unit ? [{ ...u, unit }] : []; }).sort((a, b) => b.share - a.share));
+  }, [draft, shapes, linkOf, model, !onUnder]);
+
+  const drawing = !!onFloorPoint;
   const [over, setOver] = useState<string | null>(null);
   useEffect(() => {   // the mouse over a unit lights it up; at most one look per frame, never while the view is dragged
     if (!onHover || walking || drawing) return;
@@ -366,8 +434,8 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       if (!at) return;
       ndc.set((at.x / el.clientWidth) * 2 - 1, 1 - (at.y / el.clientHeight) * 2);
       ray.setFromCamera(ndc, camera);
-      const hit = ray.intersectObject(scene, true).find((h) => isShown(h.object)), p = hit ? resolvePick(hit.object) : null;
-      const unit = p?.kind === 'unit' ? (p.shapeId ? p.unitNumber : latest.current.shownAs(p.unitNumber)) : null;
+      const hit = ray.intersectObject(scene, true).find((h) => isShown(h.object)), p = hit ? latest.current.asUnit(resolvePick(hit.object)) : null;
+      const unit = p?.kind === 'unit' ? p.unitNumber : null;
       set(unit);
       latest.current.onHover?.(unit && p ? { unitNumber: unit, floorKey: p.floorKey, status: latest.current.status[unit] ?? 'unknown', x: at.x, y: at.y } : null);
     };
@@ -381,19 +449,38 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   const bounds = useBounds();
   const mine = () => { bounds?.refresh(model.above); };   // ends a fit that is still running: it would take the camera back from the plan, a floor, a view or the walk
   useLayoutEffect(() => { if (walking) mine(); }, [walking]);
-  useEffect(() => { // flat plan: camera straight above the floor, no rotating (pan and zoom still work)
+  /** How high above a floor the whole of it is in view, in the window as it is now. */
+  const upFor = (floor: THREE.Vector3) => {
+    const half = Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov / 2)), el = gl.domElement;
+    return Math.max(floor.z / 2 / half, floor.x / 2 / (half * Math.max(0.2, el.clientWidth / Math.max(1, el.clientHeight))));
+  };
+  const plan = useRef({ up: 0, size: new THREE.Vector3() }), windowSize = useThree((s) => s.size);
+  useEffect(() => { // flat plan: camera straight above the whole floor, no rotating (pan and zoom still work); afterwards the view from before
     const f = planFloor ? model.floors.get(planFloor) : null;
-    if (!controls) return;
-    if (!f) { controls.enableRotate = true; return; }
-    const box = f.box.clone().applyMatrix4(f.obj.matrixWorld), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-    const span = Math.max(size.x, size.z);
+    if (!controls || !f) return;
+    const cam = camera as THREE.PerspectiveCamera, el = gl.domElement, before = { at: cam.position.clone(), to: controls.target.clone(), wide: el.clientWidth };
+    const box = f.box.clone().applyMatrix4(f.obj.matrixWorld), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), up = plan.current.up = upFor(size);
+    plan.current.size = size;
     mine(); fly.current = null;
-    camera.position.set(c.x, box.max.y + span * 1.15 + 5, c.z + 0.01);
+    cam.position.set(c.x, box.max.y + up * 1.1, c.z + 0.01);
     controls.target.set(c.x, box.min.y, c.z);
     controls.enableRotate = false;
     controls.update();
-    return () => { controls.enableRotate = true; };
+    return () => {
+      mine(); fly.current = null;
+      controls.enableRotate = true;
+      cam.position.copy(before.at); controls.target.copy(before.to); controls.update();
+      if (Math.abs(el.clientWidth - before.wide) > 40) bounds?.refresh(model.above).clip().fit();   // the window has another shape now
+    };
   }, [planFloor, model, controls, camera]);
+  useEffect(() => {   // the window got another shape (the floor list folds): the same part of the plan fills it, never turned round
+    if (!planFloor || !controls || !plan.current.up) return;
+    const up = upFor(plan.current.size), k = up / plan.current.up;
+    plan.current.up = up;
+    if (Math.abs(k - 1) < 0.01) return;
+    camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
+    controls.update(); invalidate();
+  }, [windowSize]);
   // Choosing a floor (strip, dashboard list) moves the camera up over that floor, so the cut floor is seen from above;
   // "All" goes back to a low three-quarter view of the whole building. 0.45 s ease-out; instant with "reduce motion".
   const fly = useRef<{ p0: THREE.Vector3; p1: THREE.Vector3; c0: THREE.Vector3; c1: THREE.Vector3; start: number } | null>(null);
@@ -470,17 +557,6 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     return g;
   }, [planFloor, model]);
 
-  const floorPointOf = (e: { object: THREE.Object3D; point: THREE.Vector3 }): FloorPoint | null => {
-    // three.js raycasts hidden objects too: a hidden floor above the plan must not take the pencil (the next hit gets it)
-    if (!isShown(e.object)) return null;
-    let f: THREE.Object3D | null = e.object;
-    while (f && f.userData?.kind !== 'floor') f = f.parent;
-    if (!f) return null;
-    const key = String(f.userData.floor_key);
-    const p = f.worldToLocal(e.point.clone());
-    return { floorKey: key, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100, slabTop: model.floors.get(key)?.slabTop ?? 0 };
-  };
-
   // ---------- red unit numbers (e.g. 301, 302) and floor names. Walking: the number of each shop on the walk's floor sits
   // on the side of the shop facing you, just above head height, hidden by walls in between.
   const walkFloor = useRef<string | null>(null);
@@ -493,6 +569,14 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       const c = p.box.getCenter(new THREE.Vector3());
       items.push({ text: unit, color: '#e02424', height: walking ? 0.4 : 2.9, floorKey: p.floorKey, box: p.box, at: new THREE.Vector3(c.x, p.box.max.y + 0.3, c.z) });
     }
+    for (const s of shapes) {   // units drawn in the map editor carry their number too
+      const f = model.floors.get(s.floorKey);
+      if (!f || !s.unitNumber) continue;
+      const box = new THREE.Box3().setFromPoints(s.points.flatMap(([x, z]) => [s.baseY, s.baseY + s.height].map((y) => f.obj.localToWorld(new THREE.Vector3(x, y, z)))));
+      const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+      items.push({ text: s.unitNumber, color: '#e02424', height: walking ? 0.4 : THREE.MathUtils.clamp(Math.min(size.x, size.z) * 0.5, 1.3, 2.9),   // a small kiosk: a smaller card
+        floorKey: s.floorKey, box, at: new THREE.Vector3(c.x, box.max.y + 0.3, c.z) });
+    }
     if (!walking) for (const f of model.floors.values()) {
       const name = floorNames[f.key];
       if (name) items.push({ text: name, color: '#123a6b', height: 2, floorKey: f.key, box: f.box, at: f.obj.localToWorld(new THREE.Vector3(f.box.min.x + 2.5, f.box.max.y + 1.6, f.box.max.z + 0.6)) });
@@ -500,13 +584,13 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     const t = new Labels(items, !walking);
     items.forEach((it, i) => t.at[i].copy(it.at));
     return { t, items };
-  }, [model, labels, JSON.stringify(floorNames), linkOf, walking]);
+  }, [model, labels, JSON.stringify(floorNames), linkOf, shapes, walking]);
   useEffect(() => () => tags?.t.dispose(), [tags]);
   useFrame(({ camera: cam }) => {
     if (!tags) return;
     const { t, items } = tags, c = cam.position;
     items.forEach((it, i) => {
-      if (!walking) { t.on[i] = floorOrder(it.floorKey) <= rank; return; }
+      if (!walking) { t.on[i] = rank === Infinity || floorOrder(it.floorKey) === rank; return; }   // a floor is chosen: its numbers only, not those below it
       const x = THREE.MathUtils.clamp(c.x, it.box.min.x, it.box.max.x), z = THREE.MathUtils.clamp(c.z, it.box.min.z, it.box.max.z);
       const dx = c.x - x, dz = c.z - z, d = Math.hypot(dx, dz);
       t.on[i] = it.floorKey === walkFloor.current && d > 0.01 && d < 24;
@@ -533,20 +617,18 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
           e.stopPropagation(); // nearest visible pickable hit only
           if (e.delta > 6) return;   // the end of a turn of the view, not a click
           if (walking) {   // a shop opens; the floor is for walking (three/Walk.tsx)
-            const p = resolvePick(e.object);
-            if (p?.kind === 'unit') { if (p.shapeId) onPick(p); else { const u = shownAs(p.unitNumber); if (u) onPick({ ...p, unitNumber: u, modelUnit: base(p.unitNumber) }); } }
+            const p = asUnit(resolvePick(e.object));
+            if (p?.kind === 'unit') onPick(p);
             return;
           }
-          if (onFloorPoint) { const fp = floorPointOf(e); if (fp) onFloorPoint(fp); return; }
-          const p = resolvePick(e.object);
-          if (p?.kind === 'unit' && !p.shapeId) { const u = shownAs(p.unitNumber); onPick(u ? { ...p, unitNumber: u, modelUnit: base(p.unitNumber) } : null); }
-          else onPick(p);
+          if (onFloorPoint) {   // no plan yet: which floor is meant (on the plan: PlanSheet)
+            const floorKey = planFloor ? null : resolvePick(e.object)?.floorKey;
+            if (floorKey) onFloorPoint({ floorKey, x: 0, z: 0, slabTop: 0 });
+            return;
+          }
+          onPick(asUnit(resolvePick(e.object)));
         }}
         onPointerMissed={() => { if (!onFloorPoint && !walking) onPick(null); }}
-        // pencil only: without these handlers three.js does not raycast the whole model on every mouse move
-        onPointerDown={onFloorPointerDown ? (e: ThreeEvent<PointerEvent>) => { const fp = floorPointOf(e); if (fp) { e.stopPropagation(); onFloorPointerDown(fp); } } : undefined}
-        onPointerMove={onFloorPointerMove ? (e: ThreeEvent<PointerEvent>) => { const fp = floorPointOf(e); if (fp) onFloorPointerMove(fp); } : undefined}
-        onPointerUp={onFloorPointerUp ? () => { onFloorPointerUp(); } : undefined}
       />
       {walk && <WalkController root={scene} floors={walkFloors} stairs={model.stairs} req={walk} rooms={visit} onAt={(k, u, o) => { walkFloor.current = k; onWalk?.(k, u, o, o ? exampleOf(o) : null); }} />}
       {ready && tags && <primitive object={tags.t.mesh} />}
@@ -558,7 +640,8 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
           color={lookColor(palette[status[s.unitNumber] ?? 'unknown'] ?? palette.unknown ?? '#cccccc', look, status[s.unitNumber] ?? 'unknown')}
           selected={selected?.kind === 'unit' && selected.unitNumber === s.unitNumber} mark={marks?.[`shape:${s.id}`]} />, f)}</Fragment> : null;
       })}
-      {draft && model.floors.get(draft.floorKey) && createPortal(<DraftMesh d={draft} overlayY={planFloor ? (model.floors.get(draft.floorKey)?.box.max.y ?? 0) + 0.06 : 0} />, model.floors.get(draft.floorKey)!.obj)}
+      {onFloorPoint && planFloor && model.floors.get(planFloor) && createPortal(
+        <PlanSheet floor={model.floors.get(planFloor)!} draft={draft} ghost={ghost} onGhost={onGhost} onPoint={onFloorPoint} onDrag={onFloorDrag} pencil={pencil} />, model.floors.get(planFloor)!.obj)}
       {grid && planFloor && model.floors.get(planFloor) && createPortal(<primitive object={grid} />, model.floors.get(planFloor)!.obj)}
     </>
   );

@@ -272,16 +272,18 @@ export class BuildingModel {
 
   private off = new Set<string>();        // pieces taken off the map (merged away, a closed alley)
   private open: string[] = [];            // pieces shown as a room now
+  private openFronts: string[] = [];      // the pieces whose shop windows are its own
   private room: Room | null = null;
   leaveOut(pieces: Set<string>) { this.off = pieces; this.redraw(); }
   /** Shows a unit (all its pieces) as a room one can stand in, instead of the one before; no keys = none. Returns what stands
    *  in it. A shop on two floors has its things on the floor `first`; `openMore` brings those of the other one. */
   openRoom(keys: string[], look?: RoomLook, first?: string): Room['solid'] {
-    this.room?.dispose(); this.room = null; this.open = [];
+    this.room?.dispose(); this.room = null; this.open = []; this.openFronts = [];
     if (keys.length && look && this.units) {
       const rooms = this.rooms;
-      this.room = rooms.build(keys, { ...look, street: keys.flatMap((k) => this.shopGlass.get(k) ?? []) }, first);
-      this.open = keys;
+      const fronts = keys.flatMap((k) => rooms.frontsOf(k));
+      this.room = rooms.build(keys, { ...look, street: fronts.flatMap((k) => this.shopGlass.get(k) ?? []) }, first);
+      this.open = keys; this.openFronts = fronts;
       this.drawn.add(this.room.group);
       this.room.group.updateMatrixWorld(true);
     }
@@ -297,7 +299,7 @@ export class BuildingModel {
     const of = (keys: Iterable<string>) => new Set([...keys].flatMap((k) => this.pieces.get(k)?.meshes ?? []));
     this.units?.layer.without(of([...this.off, ...this.open]));
     // its shop window: the dark box behind it, and the panes, for the room has clean ones (what else is dark in there: notInRoom)
-    const window_ = new Set(this.open.flatMap((k) => [...(this.behindGlass.get(k) ?? []), ...(this.shopGlass.get(k) ?? [])]));
+    const window_ = new Set(this.openFronts.flatMap((k) => [...(this.behindGlass.get(k) ?? []), ...(this.shopGlass.get(k) ?? [])]));
     for (const l of this.facade) l.without(window_);
     const open = new Set(this.open.map((k) => this.partOf.get(k) ?? k)), shut = new Set<THREE.Mesh>();   // the stairs of the other shops
     for (const { unit, mesh } of this.own) { mesh.visible = open.has(unit); if (!mesh.visible) shut.add(mesh); }

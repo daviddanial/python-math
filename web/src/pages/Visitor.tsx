@@ -88,7 +88,7 @@ export function Visitor({ token }: { token: string | null }) {
   const [sheet, setSheet] = useState<'peek' | 'open'>('peek');
   const inPerson = sel && sides.length > 0 ? <InPerson unit={sel.unitNumber} floorKey={sel.floorKey} sides={sides} label={walk.walking ? `Shop ${sel.unitNumber}` : 'See it in person'}
     onGo={(u, s) => { setSheet('peek'); walk.visit(u, s); }} /> : null;
-  const price = (u: { rentWithVat: number | null }) => (u.rentWithVat != null ? `${etb(u.rentWithVat)} / month` : 'Call for price');
+  const price = (u: { rentWithVat: number | null }, note = '') => (u.rentWithVat ? `${etb(u.rentWithVat)} / month${note}` : 'Call for price');   // hidden by the office, or not set yet
   const freeCount = (o?.units ?? []).filter((u) => u.available).length;
   const name = o?.company.name ?? branding?.company.name ?? '';
 
@@ -172,7 +172,7 @@ export function Visitor({ token }: { token: string | null }) {
               {sel ? (
                 <div className="v-sel">
                   <h3>Shop {sel.unitNumber} <span className="badge b-free">free</span></h3>
-                  <p>{sel.floorName}{sel.sizeM2 ? ` · ${sel.sizeM2} m²` : ''} · <b>{sel.rentWithVat != null ? `${etb(sel.rentWithVat)} / month incl. 15% VAT` : 'Call for price'}</b></p>
+                  <p>{sel.floorName}{sel.sizeM2 ? ` · ${sel.sizeM2} m²` : ''} · <b>{price(sel, ' incl. 15% VAT')}</b></p>
                   {!walk.walking && inPerson}
                 </div>
               ) : <p className="muted v-hint">Tap a green shop in the 3D, or pick one from the list.</p>}

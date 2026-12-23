@@ -81,6 +81,9 @@ def cmd_init(a):
     tpl_floors = {str(f.get("key")): f for f in (tpl or {}).get("floors") or []}
     tpl_units = {str(norm_unit(u)["number"]): norm_unit(u) for f in tpl_floors.values() for u in f.get("units") or []}
     all_units = {u for f in api["floors"] for u in f["units"]}
+    # units made from a drawing in the app (Edit 3D map) have no room in the plan: they stay as drawn, and no wall moves for them.
+    # Give one a place in the template by hand and it is a unit of the plan like the others.
+    drawn = {u: f["floorKey"] for f in api["floors"] for u in f.get("drawn") or [] if u not in tpl_units}
     left_out = {}
     lines.append("floors:")
     for f in sorted(api["floors"], key=lambda f: level(f["floorKey"])):
@@ -95,13 +98,14 @@ def cmd_init(a):
         for p in [p for p in parts if str(p["part_of"]).upper() not in all_units]:
             print(f"note: floor {fk}: {p['number']} left out, it is part of {p['part_of']}, which is not in the database")
             parts.remove(p)
-        if not f["units"] and not parts:
+        here = [u for u in f["units"] if u not in drawn]
+        if not here and not parts:
             lines.append("    units: []")
             continue
         lines.append("    units:   # in order along the street side, then the back; optional area_m2 or width_m; side: front|back")
         sizes = f.get("unitSizes") or {}
         fixed = any(isinstance(u, dict) and u.get("x_m") for u in (tpl_floors.get(fk) or {}).get("units") or [])
-        for u in f["units"] + [p["number"] for p in parts if p["number"] not in f["units"]]:
+        for u in here + [p["number"] for p in parts if p["number"] not in here]:
             entry = {"number": u}
             if u in tpl_units:
                 entry.update({k: v for k, v in tpl_units[u].items() if k != "number"})
@@ -117,9 +121,11 @@ def cmd_init(a):
                   "left_out: " + json.dumps(left_out)]
         print(f"WARNING: {len(left_out)} unit(s) of the app have no place in this plan and will NOT be in the 3D model: "
               + ", ".join(f"{u} (floor {k})" for u, k in left_out.items()))
+    if drawn:
+        print(f"note: {len(drawn)} unit(s) drawn in the app stay as drawn, the plan does not change for them: " + ", ".join(f"{u} (floor {k})" for u, k in drawn.items()))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {out} with {len(all_units) - len(left_out)} units — now check order and sizes")
+    print(f"wrote {out} with {len(all_units) - len(left_out) - len(drawn)} units — now check order and sizes")
 
 
 # ---------------------------------------------------------------- build --------------------------------------
@@ -670,8 +676,9 @@ def cmd_build(a):
         exp = json.loads(Path(a.expect).read_text(encoding="utf-8"))
         db = {(f["floorKey"], u) for f in exp["floors"] for u in f["units"]}
         got = {(f["key"], u["number"]) for f in floors for u in f["units"] if not u.get("part_of")}
+        drawn = {(f["floorKey"], u) for f in exp["floors"] for u in f.get("drawn") or []}   # their drawing is on the map of the app
         out_ = {str(u): str(k) for u, k in (spec.get("left_out") or {}).items()}
-        for fk, u in sorted(db - got):
+        for fk, u in sorted(db - got - drawn):
             if out_.get(u) != fk:
                 errors.append(f"unit {u} (floor {fk}) is in the database but not in the spec")
         for fk, u in sorted(got - db):

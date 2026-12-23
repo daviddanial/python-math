@@ -3,10 +3,11 @@ import { Bounds, OrbitControls } from '@react-three/drei';
 import type { Box3 } from 'three';
 import { api, ApiError, buildingApi } from '../lib/api';
 import { daysLabel, etb } from '../lib/format';
+import { area, ghostOf, rectBetween, rectFrom, sizeWords, snapTo, type DrawHow, type Point } from '../lib/plan';
 import type { Floor, Tenant } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
 import { Icon } from '../icons';
-import { Building, LOOKS, SiteLayer, STATUS_COLORS, type CameraPresetReq, type DisplayStatus, type Draft, type FloorPoint, type Hover, type Look, type Pick } from '../three/Building';
+import { Building, LOOKS, SiteLayer, STATUS_COLORS, type CameraPresetReq, type DisplayStatus, type Draft, type FloorPoint, type Hover, type Look, type Pick, type Under } from '../three/Building';
 import { Lights } from '../three/light';
 import { sunStateForHour, type Place } from '../three/sun';
 import { SkyDome } from '../three/Night';
@@ -18,7 +19,7 @@ import { floorLabel, floorOrder } from '../three/floors';
 import type { Side } from '../three/rooms';
 import { isShopKind, type ShopKind } from '../three/shopKinds';
 import { InPerson, ModelCredits, ShownAs, WalkPanel, useWalk } from '../three/WalkPanel';
-import { MapEditor, rectFrom, type DrawHow, type MapData, type Marks, type Tool, type UnitRow } from './MapEditor';
+import { MapEditor, type MapData, type Marks, type Tool, type UnitRow } from './MapEditor';
 import { Badge, ErrorBox, LateFlag, ModelBoundary } from '../ui';
 import { BillPayment, CollectRent } from './Payments';
 
@@ -36,7 +37,8 @@ interface Summary {
 const FACADE_KEY = 'destabet.hideFacade';
 const NO_UNITS: Record<string, { status: DisplayStatus; shopType?: string | null }> = {};
 
-export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange, tools }: {
+export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange, onUnits, tools }: {
+  onUnits?: () => void;        // the map editor made a unit, or took one back (Dashboard reads its numbers again)
   tools?: ReactNode;           // more buttons for the line above the 3D (Dashboard: the list of floors)
   focusFloor?: string | null; // Dashboard floor list: show the building up to this floor (null = all)
   onFloorChange?: (floorKey: string | null) => void; // the floor strip on the 3D changed the floor (Dashboard keeps its list in step)
@@ -78,6 +80,8 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [drawFloor, setDrawFloor] = useState('');
   const [modelUnits, setModelUnits] = useState<string[]>([]);
+  const [parts, setParts] = useState<Record<string, string>>({});   // the upper floors of shops on two floors, and the shop
+  const [under, setUnder] = useState<Under[]>([]);                  // what the drawing lies on
   const [showSite, setShowSite] = useState(true);
   const [showLabels, setShowLabels] = useState(false);  // red unit numbers + floor names on the 3D model: off until ticked (owner, 2026-12-22)
   const [shown, setShown] = useState(false), onShown = useCallback(() => setShown(true), []);   // the building is on the screen: now the surroundings
@@ -114,46 +118,31 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const stopWalk = walk.stop, lift = walk.lift;
   const calm = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const stripFloors = [...(floors.data ?? [])].sort((a, b) => floorOrder(b.floorKey) - floorOrder(a.floorKey));
+  // drawing on the plan: a click is a corner (three/Building.tsx PlanSheet gives every point under the mouse)
+  const begin = (p: FloorPoint, points: Point[]): Draft => ({ floorKey: p.floorKey, points, baseY: p.slabTop, height: 3 });
   function addPoint(p: FloorPoint) {
-    if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
-    setErr(null);
-    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
-    const pt: [number, number] = [Number(sn(p.x).toFixed(2)), Number(sn(p.z).toFixed(2))];
-    if (drawHow === 'rect') { // first corner, then the opposite corner → rectangle
-      setDraft((d) => {
-        if (d && d.floorKey === p.floorKey && d.points.length === 1) {
-          const [x1, z1] = d.points[0];
-          if (x1 === pt[0] && z1 === pt[1]) return d;
-          const xa = Math.min(x1, pt[0]), xb = Math.max(x1, pt[0]), za = Math.min(z1, pt[1]), zb = Math.max(z1, pt[1]);
-          return { ...d, points: [[xa, za], [xb, za], [xb, zb], [xa, zb]] };
-        }
-        return { floorKey: p.floorKey, points: [pt], baseY: p.slabTop, height: 3 };
-      });
-      return;
-    }
-    if (drawHow === 'size') { // one corner + typed sizes
-      setDraft((d) => ({ floorKey: p.floorKey, points: rectFrom(pt, size.w, size.d), baseY: p.slabTop, height: d?.height ?? 3 }));
-      return;
-    }
-    setDraft((d) => d && d.floorKey === p.floorKey ? { ...d, points: [...d.points, pt] }
-      : { floorKey: p.floorKey, points: [pt], baseY: p.slabTop, height: 3 });
+    if (!drawFloor) { setDrawFloor(p.floorKey); return; }   // the first click on the 3D chooses the floor
+    const at = snapTo(p, snap);
+    if (drawHow === 'size') { setDraft(begin(p, rectFrom(at, size.w, size.d))); return; }
+    setDraft((d) => {
+      if (!d || d.floorKey !== p.floorKey || (drawHow === 'rect' && d.points.length !== 1)) return begin(p, [at]);
+      const points = drawHow === 'rect' ? rectBetween(d.points[0], at) : [...d.points, at];
+      return points ? { ...d, points } : d;
+    });
   }
-  function pencilDown(p: FloorPoint) {
-    if (!drawFloor || p.floorKey !== drawFloor) { setErr(drawFloor ? 'Click on the chosen floor.' : 'Choose the floor first.'); return; }
-    setErr(null); pencilHeld.current = true;
-    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
-    setDraft({ floorKey: p.floorKey, points: [[Number(sn(p.x).toFixed(2)), Number(sn(p.z).toFixed(2))]], baseY: p.slabTop, height: 3 });
+  function dragged(a: FloorPoint, b: FloorPoint) {   // pressed at one corner, let go at the opposite one
+    const points = rectBetween(snapTo(a, snap), snapTo(b, snap));
+    if (points) setDraft(begin(a, points));
   }
+  function pencilDown(p: FloorPoint) { pencilHeld.current = true; setDraft(begin(p, [snapTo(p, snap)])); }
   function pencilMove(p: FloorPoint) {
     if (!pencilHeld.current) return;
-    const sn = (v: number) => (snap ? Math.round(v / snap) * snap : v);
+    const at = snapTo(p, snap);
     setDraft((d) => {
       if (!d || d.floorKey !== p.floorKey) return d;
       const [lx, lz] = d.points[d.points.length - 1];
-      const sx = Number(sn(p.x).toFixed(2)), sz = Number(sn(p.z).toFixed(2));
-      if (sx === lx && sz === lz) return d;
-      if (d.points.length > 1 && Math.hypot(sx - lx, sz - lz) < 1) return d;
-      return { ...d, points: [...d.points, [sx, sz]] };
+      if ((at[0] === lx && at[1] === lz) || (d.points.length > 1 && Math.hypot(at[0] - lx, at[1] - lz) < 1)) return d;
+      return { ...d, points: [...d.points, at] };
     });
   }
   const pencilUp = () => { pencilHeld.current = false; };
@@ -162,9 +151,25 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     window.addEventListener('pointerup', up);
     return () => window.removeEventListener('pointerup', up);
   }, []);
+  // what a click would make, with its size beside the mouse
+  const ghost = useCallback((p: FloorPoint, from?: FloorPoint) => ghostOf(drawHow, from ? [snapTo(from, snap)] : draft?.points ?? [], snapTo(p, snap), size), [drawHow, draft, snap, size]);
+  const onGhost = useCallback((points: Point[] | null, x: number, y: number) => {
+    const el = tip.current;
+    if (!el) return;
+    el.hidden = !points;
+    if (!points) return;
+    el.style.transform = `translate(${x + 14}px, ${y + 14}px)`;
+    el.style.setProperty('--c', '#d97706');
+    el.textContent = sizeWords(drawHow, points);
+  }, [drawHow]);
   // the editor reads every click from pick (merge: the shops, remove: the target); nothing is changed by a click alone
   const handlePick = (p: Pick | null) => setPick(p);
-  useEffect(() => { if (drawing && drawFloor) { setCutaway(drawFloor); setHideShellPref(true); } }, [drawing, drawFloor]);
+  const scrollTo = (el: Element | null | undefined, block: ScrollLogicalPosition) => el?.scrollIntoView({ block, behavior: calm ? 'auto' : 'smooth' });
+  useEffect(() => {
+    if (!drawing || !drawFloor) return;
+    setCutaway(drawFloor); setHideShellPref(true);
+    if ((wrapRef.current?.getBoundingClientRect().top ?? 0) < 0) scrollTo(wrapRef.current, 'start');   // on a phone the steps are below the plan: back up to it
+  }, [drawing, drawFloor]);
 
   useEffect(() => { // live-ish status: refresh every 60 s
     const t = setInterval(statusMap.reload, 60_000);
@@ -269,16 +274,16 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
                 <Lights mode={sun ? 'day' : night ? 'night' : look === 'blueprint' ? 'flat' : 'day'} sun={sun} />
                 {(walking || night || sun) && <SkyDome night={night} nightFactor={sun?.nightFactor} sky={sun?.dome} />}
                 <Suspense fallback={null}>
-                  <Bounds fit clip observe={!walking} margin={1.05}>
+                  {/* not on the plan: a window that changes its size (the floor list folds) would turn it round while somebody draws */}
+                  <Bounds fit clip observe={!walking && !(drawing && drawFloor)} margin={1.05}>
                     <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
                       look={look} nightFactor={sun?.nightFactor} cameraPreset={view} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
                       labels={showLabels} floorNames={names}
-                      onFloorPoint={drawing && drawHow !== 'pencil' ? addPoint : undefined}
-                      onFloorPointerDown={drawing && drawHow === 'pencil' ? pencilDown : undefined}
-                      onFloorPointerMove={drawing && drawHow === 'pencil' ? pencilMove : undefined}
-                      onFloorPointerUp={drawing && drawHow === 'pencil' ? pencilUp : undefined}
+                      onFloorPoint={drawing ? addPoint : undefined} onFloorDrag={drawHow === 'rect' ? dragged : undefined}
+                      pencil={drawHow === 'pencil' ? { down: pencilDown, move: pencilMove, up: pencilUp } : undefined} ghost={ghost} onGhost={onGhost}
                       marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.onAt} kinds={kinds} onSides={setSides} onHover={onHover} onShown={onShown}
-                      onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); setBuilt(i); }} />
+                      onUnder={drawing ? setUnder : undefined}
+                      onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setParts(i.parts); setHasFacade(i.hasFacade); setBuilt(i); }} />
                     <RefitOnExit walking={walking} />
                   </Bounds>
                 </Suspense>
@@ -290,6 +295,8 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
               </Stage>
               <ModelProgress url={model.data.url} />
               <div className="unit-tip" ref={tip} hidden aria-hidden="true" />
+              {drawing && draft && draft.points.length > 2 && (
+                <button className="plan-next" onClick={() => scrollTo(document.getElementById('make-unit'), 'center')}>{area(draft.points).toFixed(1)} m² · Make it a unit ↓</button>)}
             </ModelBoundary>
           )}
           {/* quiet floor strip: every floor one click away, with the facade on (the building is cut at that floor) or off */}
@@ -337,10 +344,12 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
         </div>
         {editing && mapData && units.data && (
           <aside className="panel">
-            <MapEditor units={units.data} map={mapData} modelUnits={modelUnits} pick={pick} setPick={setPick} tool={tool} setTool={setTool} onMarks={setMarks}
+            <MapEditor units={units.data} map={mapData} modelUnits={modelUnits} pick={pick} setPick={setPick} tool={tool} onMarks={setMarks}
+              setTool={(t) => { setTool(t); if (t === 'draw' && !drawFloor && cutaway) setDrawFloor(cutaway); }}   // the floor one is looking at
               unitId={unitId} setUnitId={setUnitId} draft={draft} setDraft={setDraft} drawFloor={drawFloor} setDrawFloor={setDrawFloor}
               snap={snap} setSnap={setSnap} drawHow={drawHow} setDrawHow={setDrawHow} size={size} setSize={setSize}
-              floors={floors.data ?? []} onChanged={(m) => { setMapData(m); statusMap.reload(); }} />
+              floors={floors.data ?? []} under={under} parts={parts} onChanged={(m) => { setMapData(m); statusMap.reload(); }}
+              onUnits={() => { units.reload(); floors.reload(); statusMap.reload(); onUnits?.(); }} />
           </aside>
         )}
       </div>

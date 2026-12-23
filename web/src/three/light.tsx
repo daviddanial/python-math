@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
-import { Pass, addPatch, canAddUp, isTouch } from './gpu';
+import { Pace, Pass, addPatch, canAddUp, isSoftware, isTouch } from './gpu';
 import type { SunState } from './sun';
 
 /**
@@ -131,15 +131,18 @@ export class LightRig {
   private grid: THREE.WebGL3DRenderTarget | null = null;
   private add: Pass | null = null;
   private layer: Pass | null = null;
-  private raf = 0; private timer = 0; private done = 0; private last = 0; private perFrame = 4; private lit = false;
-  private readonly touch = isTouch();
+  private raf = 0; private timer = 0; private done = 0; private perFrame = 4; private lit = false;
+  private readonly pace: Pace;
+  private readonly light: boolean;                       // a phone, or no graphics card: smaller maps, fewer directions
   private readonly rays: THREE.Vector4[];
   constructor(private gl: THREE.WebGLRenderer, private invalidate: () => void) {
     const s = this.sun.shadow;
+    this.pace = new Pace(gl);
+    this.light = isTouch() || isSoftware(gl);
     this.sun.castShadow = true;
-    s.mapSize.setScalar(this.touch ? 1536 : 3072);
+    s.mapSize.setScalar(this.light ? 1536 : 3072);
     s.autoUpdate = false; s.radius = 2; s.bias = -0.0002; s.normalBias = 0.06;
-    const n = this.touch ? 24 : 64, golden = Math.PI * (3 - Math.sqrt(5));
+    const n = this.light ? 24 : 64, golden = Math.PI * (3 - Math.sqrt(5));
     this.rays = Array.from({ length: n }, (_, i) => {   // evenly round the ball: the sky above, the light the street throws back below
       const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * golden;
       return new THREE.Vector4(Math.cos(a) * r, y, Math.sin(a) * r, y > 0 ? 0.75 + 0.5 * y : 0.35);
@@ -202,14 +205,14 @@ export class LightRig {
    *  its one shadow map and looks at it a little to the side instead. */
   wobble(k: number) {
     const a = k * 2.399963, r = Math.sqrt((k % 16 + 0.5) / 16);
-    if (!this.touch) { this.aim(Math.cos(a) * r * 0.012, Math.sin(a) * r * 0.012); return; }
+    if (!this.light) { this.aim(Math.cos(a) * r * 0.012, Math.sin(a) * r * 0.012); return; }
     const s = this.sun.shadow;
     if (s.needsUpdate) return;
     this.straight ??= s.matrix.clone();
     s.matrix.copy(this.straight);
     s.matrix.elements[12] += Math.cos(a) * r * 1.8 / s.mapSize.x; s.matrix.elements[13] += Math.sin(a) * r * 1.8 / s.mapSize.y;
   }
-  settle() { if (this.straight) { this.sun.shadow.matrix.copy(this.straight); this.straight = null; } else if (!this.touch) this.aim(); }
+  settle() { if (this.straight) { this.sun.shadow.matrix.copy(this.straight); this.straight = null; } else if (!this.light) this.aim(); }
 
   private early = true;   // the building is not on the screen yet
   /** It is: only now the light from the sky is worked out. The first picture comes before everything that makes it better. */
@@ -243,7 +246,7 @@ export class LightRig {
   private begin() {
     if (!canAddUp(this.gl)) return;
     const box = this.box.clone().expandByVector(new THREE.Vector3(8, 0, 8)), size = box.getSize(new THREE.Vector3());
-    const step = THREE.MathUtils.clamp(Math.cbrt((size.x * (size.y + 3) * size.z) / (this.touch ? 0.7e6 : 2.6e6)), 0.4, 1.2);
+    const step = THREE.MathUtils.clamp(Math.cbrt((size.x * (size.y + 3) * size.z) / (this.light ? 0.7e6 : 2.6e6)), 0.4, 1.2);
     box.min.y -= step; box.max.y += 2.5 * step;
     box.getSize(size);
     const nx = Math.ceil(size.x / step), ny = Math.ceil(size.y / step), nz = Math.ceil(size.z / step);
@@ -254,7 +257,7 @@ export class LightRig {
       this.grid = new THREE.WebGL3DRenderTarget(nx, nz, ny, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     }
     if (!this.depth) {
-      const px = this.touch ? 512 : 1024;
+      const px = this.light ? 512 : 1024;
       this.depth = new THREE.WebGLRenderTarget(px, px, { depthTexture: new THREE.DepthTexture(px, px) });
       const d = this.depth.depthTexture!;
       d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter;
@@ -266,18 +269,19 @@ export class LightRig {
     u.uMin.value.copy(box.min); u.uStep.value = step; u.uGrid.value.set(nx, ny, nz, across);
     const old = this.gl.getClearAlpha(), oldC = this.gl.getClearColor(new THREE.Color());
     this.gl.setRenderTarget(this.sum); this.gl.setClearColor('#000000', 0); this.gl.clear(true, false, false); this.gl.setRenderTarget(null); this.gl.setClearColor(oldC, old);
-    this.done = 0; this.last = performance.now();
+    this.done = 0; this.pace.forget();
     this.raf = requestAnimationFrame(() => this.work());
   }
 
   private work() {
-    const now = performance.now(), took = now - this.last;
-    this.last = now;
-    if (this.done) this.perFrame = Math.max(1, Math.min(this.touch ? 4 : 16, took > 40 ? this.perFrame >> 1 : took < 20 ? this.perFrame + 1 : this.perFrame));
+    this.raf = requestAnimationFrame(() => this.work());
+    if (!this.pace.done()) return;   // the last directions are still being drawn
+    if (this.done >= this.rays.length) { cancelAnimationFrame(this.raf); this.finish(); return; }
+    const took = this.pace.took;
+    if (took) this.perFrame = Math.max(1, Math.min(this.light ? 4 : 16, took > 40 ? this.perFrame >> 1 : took < 25 ? this.perFrame * 2 : this.perFrame));
     for (let k = 0; k < this.perFrame && this.done < this.rays.length; k++) this.look(this.rays[this.done++]);
     this.gl.setRenderTarget(null);
-    if (this.done < this.rays.length) this.raf = requestAnimationFrame(() => this.work());
-    else this.finish();
+    this.pace.given();
   }
   /** One direction: which spots of air see the sky that way? */
   private look(ray: THREE.Vector4) {
@@ -319,7 +323,7 @@ export class LightRig {
     this.sum = this.grid = null;
   }
   dispose() {
-    cancelAnimationFrame(this.raf); clearTimeout(this.timer);
+    cancelAnimationFrame(this.raf); clearTimeout(this.timer); this.pace.forget();
     this.freeGrid();
     this.depth?.depthTexture?.dispose(); this.depth?.dispose(); this.add?.dispose(); this.layer?.dispose();
     this.depth = this.add = this.layer = null;

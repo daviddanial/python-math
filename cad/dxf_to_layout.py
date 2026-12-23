@@ -151,7 +151,8 @@ def main():
         exp = json.loads(Path(a.expect).read_text(encoding="utf-8"))
         db = {(f["floorKey"], u) for f in exp["floors"] for u in f["units"]}
         cad = {(f["key"], u["number"]) for f in floors for u in f["units"]}
-        for fk, u in sorted(db - cad):
+        drawn = {(f["floorKey"], u) for f in exp["floors"] for u in f.get("drawn") or []}   # drawn in the app (Edit 3D map): not expected in the drawings
+        for fk, u in sorted(db - cad - drawn):
             errors.append(f"unit {u} (floor {fk}) is in the database but not in the drawings")
         for fk, u in sorted(cad - db):
             errors.append(f"unit {u} (floor {fk}) is in the drawings but not in the database (or on another floor)")

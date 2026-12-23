@@ -143,6 +143,9 @@ Each unit row is spread over the length that is really inside the (curved, set-b
 On the lower floor list the shops with `x_m`; on the upper floor the same pieces with `part_of`; and one stair with `unit:` for each.
 In the app there is one unit per shop, with the size of both floors. Example: `projects/medhanialem/rough_spec.draft.yaml`.
 
+**Units drawn in the app** (Edit 3D map → Draw a new unit) stay as drawn: `--rough-init` leaves them out of the spec and says so,
+so no wall moves for them. Name one on its floor in the template and it becomes a unit of the plan (then remove its drawing).
+
 **Units the plan has no place for.** When a floor of the template gives its units their places (`x_m`), units of the app it does not name
 are left out: `--rough-init` prints a WARNING with their numbers and writes them under `left_out:` in the spec.
 They keep working in the app, only the 3D does not show them. Give them a place in the plan, or take them out of the app.

@@ -48,6 +48,11 @@ Where it came from:
   on layer 1, unseen, for clicks, measuring and the walk.
 - **At rest it is refined** (`Picture.tsx`): 16 passes (phone 8), each a fraction of a pixel aside, averaged. While it moves, one pass; if
   the device is too slow, a coarser picture as long as it moves. `canvas.dataset.still === '1'` means finished (tests wait for it).
+- **Nothing piles up.** Work that is spread over frames (the refining passes, the 64 directions of the sky light) is handed out only when
+  the graphics card has finished the last lot (`Pace` in `gpu.ts`).
+- **No graphics card** (`isSoftware` in `gpu.ts`: a remote desktop, a missing driver): the light and shadow maps of a phone. Looking round
+  at a shop door there, the longest wait went from 4.7 s to 2.0 s. For the full quality on such a machine (tests, pictures):
+  `localStorage.setItem('destabet-3d', 'full')`.
 - **Light** (`light.tsx`): one sun with soft shadows, sky light worked out from the building's own shape, reflections of the surroundings;
   rooms are bright inside by day because the eye adjusts (`PUPIL`).
 - **Patterns without pictures**: paving, asphalt, leaves are drawn by small additions to three.js's shaders (`addPatch` in `gpu.ts`).
@@ -58,7 +63,7 @@ Where it came from:
 |---|---|
 | `Stage.tsx` | the canvas: renderer, size, which three.js classes JSX may use (`extend`) |
 | `loadModel.ts`, `model.ts` | loading and reading a building: floors, units, shop fronts, stairs, opening in the ground, place on earth |
-| `Building.tsx` | the building on the stage: colours by status, choosing, camera, drawn units, surroundings |
+| `Building.tsx` | the building on the stage: colours by status, choosing, camera, drawn units, the plan to draw on (`PlanSheet`, with `../lib/plan.ts`), surroundings |
 | `batch.ts` | merging, what is drawn up to which floor |
 | `Picture.tsx`, `light.tsx`, `sun.ts`, `Night.tsx`, `bloom.ts` | picture, light, the sun by day and hour, night |
 | `ground.ts`, `town.ts`, `textures.ts` | ground with its hole and paving, trees, patterns of the facade |

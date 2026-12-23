@@ -299,6 +299,90 @@ run('API against seeded database', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/buildings/destabet/map/shapes/${sid}`, headers: auth() })).statusCode).toBe(404);
   });
 
+  it('3D map: a finished drawing becomes a new unit on that floor, in one step or not at all', async () => {
+    type U = { id: string; unitNumber: string; floorKey: string; sizeM2: number | null; status: string; rentWithVat: number; shopType: string | null };
+    type S = { id: string; unitId: string; unitNumber: string; drawnOnly: boolean };
+    type L = { modelUnit: string; unitId: string | null; unitNumber: string | null; hidden: boolean; shapeId?: string };
+    const units = async () => (await get('/api/v1/units')).json() as U[];
+    const map = async () => (await get('/api/v1/buildings/destabet/map')).json() as { links: L[]; shapes: S[] };
+    const layout = async () => (await get('/api/v1/buildings/destabet/layout')).json().floors as { floorKey: string; units: string[]; drawn: string[] }[];
+    const make = (payload: object, h = auth()) => app.inject({ method: 'POST', url: '/api/v1/buildings/destabet/map/units', headers: h, payload });
+    const change = (method: 'PUT' | 'DELETE', path: string, payload?: object) => app.inject({ method, url: `/api/v1/buildings/destabet/map/${path}`, headers: auth(), payload });
+    const n0 = (await units()).length, before = await map();
+    const shape = { floorKey: '2', kind: 'room', points: [[20, 0], [26, 0], [26, 4], [20, 4]], baseY: 0.3, height: 3 };
+
+    const r = await make({ unitNumber: '227', rentGross: 11500, shopType: 'lounge', shape });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().unit).toMatchObject({ unitNumber: '227', floorKey: '2', floorName: 'Floor 2', sizeM2: 24, rentGross: 11500 });
+    const u = (await units()).find((x) => x.unitNumber === '227')!;
+    expect(u).toMatchObject({ floorKey: '2', sizeM2: 24, status: 'free', rentWithVat: 11500, shopType: 'lounge' });   // a unit like any other: in the list, free
+    expect(r.json().shapes.find((x: S) => x.id === r.json().id)).toMatchObject({ unitId: u.id, unitNumber: '227', drawnOnly: true });
+    expect((await get('/api/v1/buildings/destabet/unit-status')).json().units['227']).toMatchObject({ status: 'free', shopType: 'lounge' });
+    expect((await layout()).find((f) => f.floorKey === '2')).toMatchObject({ units: expect.arrayContaining(['227', '204']), drawn: ['227'] });   // a new model leaves the plan as it is
+    expect((await layout()).find((f) => f.floorKey === '3')!.drawn).toEqual([]);
+
+    // in one step or not at all: nothing is left behind when something is wrong
+    const n1 = (await units()).length, m1 = await map();
+    expect((await make({ unitNumber: '227', shape })).json()).toMatchObject({ error: 'duplicate', message: 'This unit number already exists in the building.' });
+    expect((await make({ unitNumber: '900', shape: { ...shape, floorKey: '9' } })).json()).toMatchObject({ error: 'bad_floor' });
+    expect((await make({ unitNumber: '22-7', shape })).statusCode).toBe(400);
+    expect((await make({ unitNumber: '228' })).statusCode).toBe(400);                       // no drawing
+    expect((await make({ unitNumber: '228', shape, shapeId: r.json().id })).statusCode).toBe(400);   // two
+    expect((await make({ unitNumber: '228', shapeId: '00000000-0000-0000-0000-000000000000' })).statusCode).toBe(404);
+    expect((await make({ unitNumber: '228', shape: { ...shape, points: [[0, 0], [1, 1], [2, 2]] } })).statusCode).toBe(400);
+    const gate = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'gate1', password: 'gate-password-1' } });
+    expect((await make({ unitNumber: '228', shape }, { authorization: `Bearer ${gate.json().token}` })).statusCode).toBe(403);
+    expect((await units()).length).toBe(n1); expect(await map()).toEqual(m1);
+
+    // its size follows the drawing until somebody types another one
+    const half = { points: [[20, 0], [23, 0], [23, 4], [20, 4]] }, size = async () => (await units()).find((x) => x.unitNumber === '227')!.sizeM2;
+    expect((await change('PUT', `shapes/${r.json().id}`, half)).statusCode).toBe(200); expect(await size()).toBe(12);
+    await patch(`/api/v1/units/${u.id}`, { sizeM2: 13.5 });
+    await change('PUT', `shapes/${r.json().id}`, { points: shape.points }); expect(await size()).toBe(13.5);
+
+    // in the place of others: their pieces are off the map while it is there; an earlier drawing goes, with what it stood for. A small one has no size.
+    const offMap = async () => (await map()).links.filter((l) => l.shapeId).map((l) => [l.modelUnit, l.unitNumber, l.shapeId, l.hidden]);
+    const first = await make({ unitNumber: '228', shape: { ...shape, points: [[40, 0], [44, 0], [44, 4], [40, 4]] }, takeOff: ['203'] });
+    expect(await offMap()).toEqual([['203', '228', first.json().id, true]]);
+    const kiosk = await make({ unitNumber: 'K1', shape: { ...shape, kind: 'shelf', points: [[0, 9], [1, 9], [1, 9.5], [0, 9.5]] }, takeOff: ['205', `shape:${first.json().id}`, `shape:${r.json().id}`] });
+    expect(kiosk.statusCode, kiosk.body).toBe(201);
+    expect(kiosk.json().unit.sizeM2).toBeNull();
+    expect(kiosk.json().shapes.filter((x: S) => ['227', '228'].includes(x.unitNumber))).toEqual([]);
+    expect((await units()).filter((x) => ['227', '228'].includes(x.unitNumber)).length).toBe(2);   // off the map, still units
+    const both = ['203', '205'].map((n) => [n, 'K1', kiosk.json().id, true]);
+    expect(await offMap()).toEqual(both);
+    // the drawing goes, or its unit: the shops are back in their place by themselves
+    await change('DELETE', `shapes/${kiosk.json().id}`); expect(await offMap()).toEqual([]);
+    await app.inject({ method: 'POST', url: `/api/v1/buildings/destabet/map/shapes/${kiosk.json().id}/restore`, headers: auth() }); expect(await offMap()).toEqual(both);
+    // undo of "drawn over": the earlier drawing is back with the place it stood in
+    expect((await change('PUT', 'links', { modelUnit: '203', shapeId: first.json().id })).json().links.some((l: L) => l.modelUnit === '203')).toBe(false);   // 228 is not on the map now
+    await app.inject({ method: 'POST', url: `/api/v1/buildings/destabet/map/shapes/${first.json().id}/restore`, headers: auth() });
+    expect(await offMap()).toEqual([['203', '228', first.json().id, true], both[1]]);
+    expect((await change('PUT', 'links', { modelUnit: '203', shapeId: '00000000-0000-0000-0000-000000000000' })).statusCode).toBe(404);
+
+    // a drawing made for another unit gets a unit of its own; joined to a unit of the model it is no longer "only drawn"
+    const id204 = (await units()).find((x) => x.unitNumber === '204')!.id;
+    const alley = (await post('/api/v1/buildings/destabet/map/shapes', { unitId: id204, ...shape, points: [[30, 0], [33, 0], [33, 5], [30, 5]] })).json();
+    expect(alley.shapes.find((x: S) => x.id === alley.id)).toMatchObject({ unitNumber: '204', drawnOnly: false });
+    const own = await make({ unitNumber: '229', sizeM2: 16.2, shapeId: alley.id });
+    expect(own.json()).toMatchObject({ id: alley.id, unit: { unitNumber: '229', floorKey: '2', sizeM2: 16.2, rentGross: 0 } });
+    expect((await layout()).find((f) => f.floorKey === '2')!.drawn).toEqual(['227', '228', '229', 'K1']);   // 227 too, which is off the map: it never had a room in the plan
+    expect((await change('PUT', `shapes/${alley.id}`, { unitId: id204 })).json().shapes.find((x: S) => x.id === alley.id)).toMatchObject({ unitNumber: '204', drawnOnly: false });
+
+    // a deleted drawing comes back as the same one
+    const again = async () => app.inject({ method: 'POST', url: `/api/v1/buildings/destabet/map/shapes/${r.json().id}/restore`, headers: auth() });
+    expect((await again()).json().shapes.find((x: S) => x.id === r.json().id)).toMatchObject({ unitNumber: '227', drawnOnly: true });
+    expect((await again()).statusCode).toBe(404);   // it is there already
+
+    // a unit that is not rented can go again, from Units too, and what stood there is back
+    for (const id of [u.id, own.json().unit.id, first.json().unit.id, kiosk.json().unit.id]) expect((await app.inject({ method: 'DELETE', url: `/api/v1/units/${id}`, headers: auth() })).statusCode).toBe(204);
+    expect(await offMap()).toEqual([]);
+    expect((await change('DELETE', `shapes/${alley.id}`)).statusCode).toBe(200);
+    await change('PUT', 'links', { modelUnit: '205', unitId: id204 });
+    expect((await units()).length).toBe(n0); expect(await map()).toEqual(before);
+    expect((await layout()).every((f) => !f.drawn.length)).toBe(true);
+  });
+
   it('SMS reminders: plan, queue once, send through a gateway, export CSV for Ethio Telecom group SMS', async () => {
     const s = (await get('/api/v1/sms/settings')).json();
     expect(s).toMatchObject({ enabled: false, daysBefore: 3, gateway: { provider: 'none', ready: false } });

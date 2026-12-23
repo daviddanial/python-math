@@ -118,6 +118,7 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
 - [ ] **Settings → Login page photos**: upload 3 photos of the building (your own, no faces/plates). Log out: they cross-fade on the login page (and in the mobile app's login screen).
 - [ ] **Settings → QR codes**: make one, open its Preview link in a private window: free shops only (green in 3D), contact button, no tenant names.
 - [ ] **Settings → Parking rules** + **Parking → Customer cars**: a registered plate is "customer" (free with pass), others pay the tariff; telebirr transaction ID can be stored at exit.
+- [ ] **Dashboard → Edit 3D map → Draw a new unit** → floor, Rectangle, two clicks in the corridor → **Make it unit …** (next free number, size as drawn): the number of units goes up by one, it is under Units and on the QR page; **Undo** takes it back.
 - [ ] **Units → + Add** a unit → "Put on 3D map" → the editor opens on **Draw a new unit** with it chosen → floor, Rectangle, two clicks → **Save as unit …**; it shows in its status colour. Then **Merge shops** (blue = keeps its number, amber = joins) → Merge → **Undo**; **Remove from the map** → Remove → Ctrl+Z. Steps and keys: `docs/MAP_EDITING.md`.
 - [ ] **Settings → SMS reminders**: Preview today lists the expected reminders; Send test to your own phone (queued without a gateway); Download CSV opens.
   With a gateway set in `.env` (docs/SMS.md) the test SMS arrives.
@@ -323,7 +324,7 @@ How mobile picking works: `<model-viewer>` cannot pick nodes, so taps are resolv
 | Penalties | `GET /penalties`, `POST /penalties/generate` (returns counts), `PATCH /penalties/:id` (`negotiate`, `approve`, `pay`, `waive`, `cancel`) |
 | Parking | `GET/POST /parking`, `POST /parking/:id/exit` |
 | 3D | what a unit is shown as: `shopType` in `/units` and `unit-status` (docs/WALK_AND_NIGHT.md) · `GET/POST /buildings/:code/model`, `GET /buildings/:code/layout`, `GET /buildings/:code/unit-status`, `GET /buildings/:code/units/:n/summary` |
-| 3D map edits | `GET /buildings/:code/map`, `PUT /buildings/:code/map/links`, `POST /buildings/:code/map/shapes`, `PUT/DELETE /buildings/:code/map/shapes/:id` (docs/MAP_EDITING.md) |
+| 3D map edits | `GET /buildings/:code/map`, `PUT /buildings/:code/map/links`, `POST /buildings/:code/map/shapes`, `PUT/DELETE /buildings/:code/map/shapes/:id`, `POST …/shapes/:id/restore`, `POST /buildings/:code/map/units` (drawing → new unit) (docs/MAP_EDITING.md) |
 | Dashboard | `GET /dashboard` (counts, late payers, parking, money this month) |
 | Parking (customers, tariff) | `GET/PUT /parking/tariff`, `GET/POST/DELETE /parking/vehicles`, `GET /parking/:id/fee` (docs/PARKING.md) |
 | Login photos, profile, QR | `GET /public/branding`, `GET /public/photos/:n` (no login), `PUT/DELETE /settings/login-photos/:n`, `GET/PUT /settings/profile`, `GET/POST /qr-access`, `POST /qr-access/:id/revoke`, `POST /auth/qr`, `GET /visitor/overview` |

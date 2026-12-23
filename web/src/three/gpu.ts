@@ -49,3 +49,37 @@ export const canAddUp = (gl: THREE.WebGLRenderer) => gl.extensions.has('EXT_colo
 
 /** A phone or tablet: smaller shadow and light maps, a lighter picture while moving. */
 export const isTouch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/** No graphics card: the processor draws (a server, a remote desktop, a missing driver). The 3D then does with as little as on a
+ *  phone. To get the full quality there all the same (tests, pictures): localStorage.setItem('destabet-3d', 'full'). */
+export function isSoftware(gl: THREE.WebGLRenderer) {
+  try { if (localStorage.getItem('destabet-3d') === 'full') return false; } catch { /* no storage: as found */ }
+  const c = gl.getContext(), plain = String(c.getParameter(c.RENDERER));
+  const e = /^(webkit|mozilla)/i.test(plain) ? c.getExtension('WEBGL_debug_renderer_info') : null;
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(e ? String(c.getParameter(e.UNMASKED_RENDERER_WEBGL)) : plain);
+}
+
+/** Knows when the graphics card has really finished what it was given. Work that is spread over many frames asks `done()` before
+ *  it hands out the next lot: otherwise a slow device gets a long queue, and the page stops answering until all of it is drawn. */
+export class Pace {
+  took = 0;   // ms the last lot needed
+  private sync: WebGLSync | null = null;
+  private since = 0;
+  private c: WebGL2RenderingContext;
+  constructor(gl: THREE.WebGLRenderer) { this.c = gl.getContext() as WebGL2RenderingContext; }
+  given() {
+    this.forget();
+    this.sync = this.c.fenceSync(this.c.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    this.c.flush();
+    this.since = performance.now();
+  }
+  done() {
+    if (!this.sync) return true;
+    const ms = performance.now() - this.since;
+    if (this.c.getSyncParameter(this.sync, this.c.SYNC_STATUS) !== this.c.SIGNALED && ms < 5000 && !this.c.isContextLost()) return false;
+    this.forget();
+    this.took = ms;
+    return true;
+  }
+  forget() { if (this.sync) this.c.deleteSync(this.sync); this.sync = null; this.took = 0; }
+}

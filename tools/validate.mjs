@@ -9,6 +9,7 @@ await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
 const doc = await io.read(file);
 const errors = [], units = new Map(), unitFloor = new Map(), shops = [], parts = [];
+const byHand = [];                         // units made from a drawing in the app's map editor: they are on its map, not in the model
 const leftOut = new Set(), waiting = [];   // units that have no room in this plan (joined to a neighbour, still rented): BLD_ extras.left_out
 const UNIT = /^UNIT_([0-9A-Z]{1,8})$/, FLR = /^FLR_(Ground|B?\d{1,2})$/;
 for (const node of doc.getRoot().listNodes()) {
@@ -50,8 +51,10 @@ if (expectedFile) {
     process.exit(2);
   }
   const floorOf = new Map(Array.isArray(raw) ? raw.map((u) => [u, null]) : raw.floors.flatMap((f) => f.units.map((u) => [u, f.floorKey])));
+  const drawn = new Set(Array.isArray(raw) ? [] : raw.floors.flatMap((f) => f.drawn ?? []));
   for (const [u, fk] of floorOf) {
-    if (leftOut.has(u)) waiting.push(u);
+    if (!units.has(u) && drawn.has(u)) byHand.push(u);
+    else if (leftOut.has(u)) waiting.push(u);
     else if (!units.has(u)) errors.push(`unit ${u} exists in the database but not in the model`);
     else if (fk !== null && unitFloor.get(u) !== fk) errors.push(`unit ${u} is on floor ${unitFloor.get(u)} in the model but floor ${fk} in the database`);
   }
@@ -59,6 +62,7 @@ if (expectedFile) {
 }
 for (const [name, , of] of parts) if (!units.has(of)) errors.push(`${name}: part_of "${of}": there is no UNIT_${of}`);
 for (const [name, u, fk] of shops) if (u && unitFloor.has(u) && unitFloor.get(u) !== fk) errors.push(`${name}: unit ${u} is on floor ${unitFloor.get(u)}, not ${fk}`);
+if (byHand.length) console.log(`drawn in the app, so not in the model: ${byHand.join(', ')}`);
 if (waiting.length) console.log(`WARNING: in the app but without a room in this plan, so not in the model: ${waiting.join(', ')}`);
 console.log(errors.length ? errors.join('\n') : `OK: ${units.size} units${parts.length ? ` (${parts.length} of them on two floors)` : ''}${shops.length ? `, ${shops.length} shop fronts` : ''}`);
 process.exit(errors.length ? 1 : 0);

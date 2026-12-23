@@ -25,8 +25,9 @@ export interface Door { side: 'front' | 'corridor' | 'stair'; x: number; y: numb
 /** A stair from one floor to another: the way up along it, from a step before its foot to a step after its head. `unit`: a shop's own. */
 export interface Stair { id: string; from: string; to: string; unit: string | null; path: THREE.Vector3[] }
 /** Something solid to be a room: a unit's box in the model, or a room drawn in the map editor. `doors`: near these the building
- *  has real ones; `keep`: what stands in it already (x from, z from, x to, z to); `stairs`: the unit's own. */
-export interface Solid { key: string; floorKey: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4; doors?: THREE.Vector3[]; keep?: number[][]; stairs?: Stair[] }
+ *  has real ones; `keep`: what stands in it already (x from, z from, x to, z to); `stairs`: the unit's own; `fronts`: pieces a
+ *  drawn room stands in the place of, whose shop fronts are its own now. */
+export interface Solid { key: string; floorKey: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4; doors?: THREE.Vector3[]; keep?: number[][]; stairs?: Stair[]; fronts?: string[] }
 
 /** Floor, walls and lights of a room. `size`: of one tile, stripe or board (m), `tilt`: its angle to the walls (degrees). */
 export interface Style { wall: string; low?: string; floor: 'boards' | 'tiles' | 'stripes' | 'checks' | 'carpet'; a: string; b: string; size: number; tilt?: number; gloss: number; round?: boolean; slats?: boolean }
@@ -399,6 +400,10 @@ export class Rooms {
   has(key: string) { return this.solids.has(key); }
   keys() { return [...this.solids.keys()]; }
   floorOf(key: string) { return this.solids.get(key)?.floorKey ?? null; }
+  /** Where the building has real doors for a piece. */
+  doorsAt(key: string) { return this.solids.get(key)?.doors ?? []; }
+  /** The pieces whose shop fronts belong to this one: itself, and what a drawn room stands in the place of. */
+  frontsOf(key: string) { return [key, ...(this.solids.get(key)?.fronts ?? [])]; }
   private outline(key: string) {
     let o = this.outlines.get(key);
     if (!o) { const s = this.solids.get(key); if (!s) return null; this.outlines.set(key, (o = outlineOf(s))); }
@@ -412,6 +417,31 @@ export class Rooms {
       if (x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.tris.some((t) => inTri(t, x, z))) return k;
     }
     return null;
+  }
+
+  /** The pieces a drawn outline (x, z) lies on: how much of each it covers (0 to 1), and how much of the drawing that is.
+   *  Counted in spots at least 25 cm apart. */
+  under(floorKey: string, line: [number, number][]) {
+    const inside = (x: number, z: number) => line.reduce((c, [ax, az], i) => {
+      const [bx, bz] = line[(i + 1) % line.length];
+      return (az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax ? !c : c;
+    }, false);
+    const reach = new THREE.Box3().setFromPoints(line.map(([x, z]) => new THREE.Vector3(x, 0, z))), out: { key: string; share: number; of: number }[] = [];
+    const size = Math.abs(line.reduce((a, [x, z], i) => { const [nx, nz] = line[(i + 1) % line.length]; return a + x * nz - nx * z; }, 0)) / 2;
+    for (const [key, s] of this.solids) {
+      if (s.floorKey !== floorKey) continue;
+      const { box: b, tris } = this.outline(key)!;
+      if (b.max.x < reach.min.x || b.min.x > reach.max.x || b.max.z < reach.min.z || b.min.z > reach.max.z) continue;
+      const step = Math.max(0.25, Math.sqrt(((b.max.x - b.min.x) * (b.max.z - b.min.z)) / 1500));
+      let all = 0, both = 0;
+      for (let x = b.min.x + step / 2; x < b.max.x; x += step) for (let z = b.min.z + step / 2; z < b.max.z; z += step) {
+        if (!tris.some((t) => inTri(t, x, z))) continue;
+        all++;
+        if (inside(x, z)) both++;
+      }
+      if (both) out.push({ key, share: both / all, of: Math.min(1, (both * step * step) / size) });
+    }
+    return out;
   }
 
   private fronts = new WeakMap<Edge, boolean>();

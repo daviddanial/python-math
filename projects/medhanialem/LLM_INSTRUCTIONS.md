@@ -138,7 +138,7 @@ See `AGENT_RUNBOOK.md` §8. The app takes the name and building from the server:
 The owner's plan: ground floor and floor 1 joined into five big shops, an entrance hall with a stair, an underground floor.
 The **data** must be changed first, then the 3D model. A new app (`all --demo`, or a new `units.csv`) has it already.
 ```bash
-scripts/project.sh medhanialem up                                   # new code; the database gets migration 009 by itself
+scripts/project.sh medhanialem up                                   # new code; the database gets migrations 009 and 010 by itself
 scripts/project.sh medhanialem lower-floors --end-leases            # dry run: read what it would do
 docker compose -p medhanialem --env-file projects/medhanialem/.env exec -T db pg_dump -U destabet -Fc destabet > ~/medhanialem-before-lower-floors.dump
 scripts/project.sh medhanialem lower-floors --apply --end-leases    # 26 underground units in, 5 shops joined, 47 old units out
@@ -183,7 +183,8 @@ python3 cad/layout_preview.py 3d-build/layout.json projects/medhanialem/3d/previ
 Closed alleys rented as shops, shelves in corridors, shops merged: use **Dashboard → Edit 3D map** (docs/MAP_EDITING.md).
 It has three jobs in numbered steps: **Merge shops** (blue = keeps its number, amber = joins it), **Draw a new unit**
 (Rectangle / Corners / Pencil / Exact size) and **Remove from the map**; every change can be undone (Undo bar, Ctrl+Z).
-After importing the real unit list, open **Draw a new unit**: it lists the units **not on the 3D map yet** first.
+A finished drawing becomes a **new unit on that floor** in one step (next free number, drawn size), or the place of a unit from the
+list; after importing the real unit list, the units **not on the 3D map yet** come first there. A new model keeps drawn units as drawn.
 Rebuild the GLB with Blender only when the whole layout changes.
 
 ## 7c. SMS reminders and the sharper exterior

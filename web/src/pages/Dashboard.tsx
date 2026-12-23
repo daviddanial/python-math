@@ -18,7 +18,7 @@ interface Dash {
 
 /** Admin home: the 3D building is the dashboard, with the numbers that matter around it. */
 export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: { onOpenTenants: () => void; canEdit?: boolean; editUnit?: string | null }) {
-  const { data: d, error } = useLoad(() => api<Dash>('/dashboard'), []);
+  const { data: d, error, reload } = useLoad(() => api<Dash>('/dashboard'), []);
   const s = d?.units.byStatus ?? {};
   const occupied = (s.occupied ?? 0) + (s.rent_due_soon ?? 0) + (s.rent_overdue ?? 0) + (s.contract_expired ?? 0);
   const [focus, setFocus] = useState<string | null>(null); // floor chosen in the list → the 3D shows up to that floor
@@ -88,7 +88,7 @@ export function Dashboard({ onOpenTenants, canEdit = false, editUnit = null }: {
           {d && d.latePayers.length > 0 && <button className="link" onClick={onOpenTenants}>Open the full list →</button>}
           </div>
         </aside>
-        <Suspense fallback={<BarFallback />}><Building3D title="Dashboard" canEdit={canEdit} editUnit={editUnit} focusFloor={focus} onFloorChange={setFocus}
+        <Suspense fallback={<BarFallback />}><Building3D title="Dashboard" canEdit={canEdit} editUnit={editUnit} focusFloor={focus} onFloorChange={setFocus} onUnits={reload}
           tools={!floorsOpen && <button type="button" className="ico secondary floors-show" title="The list of floors, with what is free and who is late" onClick={() => floorsManual(true)}><Icon name="floors" size={16} />Show floors</button>} /></Suspense>
       </div>
     </section>

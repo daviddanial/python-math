@@ -53,13 +53,16 @@ export function building3dRoutes(app: FastifyInstance, db: Db) {
     return reply.status(201).send({ ok: true });
   });
 
-  // Unit numbers + floor keys: the list validate.mjs compares the GLB against
+  // Unit numbers + floor keys: the list validate.mjs compares the GLB against. drawn = made from a drawing in the map editor
+  // (map3d.ts): they have no room in the building plan and are not expected in the GLB
   app.get('/api/v1/buildings/:code/layout', { preHandler: allow(ROLES.read) }, async (req) => {
     const { code } = z.object({ code: z.string() }).parse(req.params);
     const bid = await buildingId(db, req.user.companyId, code);
     const { rows } = await db.query(
       `SELECT f.floor_key AS "floorKey", f.name, COALESCE(json_agg(u.unit_number ORDER BY u.unit_number) FILTER (WHERE u.id IS NOT NULL), '[]') AS units,
-              COALESCE(json_object_agg(u.unit_number, u.size_m2) FILTER (WHERE u.size_m2 IS NOT NULL), '{}') AS "unitSizes"
+              COALESCE(json_object_agg(u.unit_number, u.size_m2) FILTER (WHERE u.size_m2 IS NOT NULL), '{}') AS "unitSizes",
+              COALESCE(json_agg(u.unit_number ORDER BY u.unit_number) FILTER (WHERE u.from_drawing OR EXISTS (
+                SELECT 1 FROM unit_shape s WHERE s.unit_id = u.id AND s.drawn_only AND s.deleted_at IS NULL)), '[]') AS drawn
          FROM floor f LEFT JOIN unit u ON u.floor_id = f.id AND u.deleted_at IS NULL
         WHERE f.building_id = $1 AND f.deleted_at IS NULL GROUP BY f.id ORDER BY f.sort_order`, [bid]);
     return { building: code, floors: rows };
