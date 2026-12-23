@@ -10,8 +10,11 @@
 building: medhanialem
 # Raise draft_revision whenever this draft changes: scripts/project.sh <name> model then makes rough_spec.yaml from the
 # draft again (old one kept as rough_spec.yaml.bak) instead of from an out-of-date rough_spec.yaml.
-draft_revision: 5            # 5 = the two lower floors joined, stairs, underground (2026-12-23); 4 = main entrance + alley;
-                             # 3 = tip, back, atrium (2026-12-21)
+draft_revision: 6            # 6 = `place:` for the true sun (2026-12-23); 5 = the two lower floors joined, stairs, underground;
+                             # 4 = main entrance + alley; 3 = tip, back, atrium (2026-12-21)
+
+# Where it stands and which way the main front looks (footprint_from_map.geojson): the clock in the 3D view uses it for the sun.
+place: { lat: 8.9972, lon: 38.7862, utc_offset: 3, front_bearing_deg: 105.8 }
 
 footprint:
   # Outline of the ground floor = the whole 5-level mall podium. The 6 tower floors (5-10) have their own, smaller outline below.

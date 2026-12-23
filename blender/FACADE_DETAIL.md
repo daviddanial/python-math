@@ -43,7 +43,7 @@ For Bole Medhanialem: `projects/medhanialem/facade_spec.yaml`.
 | `SHELL_Tower_CurtainGlass`, `…Frames`, `…Interior` | panel glass (spandrel row + 2 vision rows per floor), mullions, transoms, dark interior behind | `FACADE_KIT_Tower_Glass` |
 | | `tower.glass_from_floor: "4"` brings the tower glass down one podium floor; the podium's glazed band and roof edge then stop at the tower (`runs_clear`) | |
 | `SHELL_Tower_Bands` | stepped white bands (Bevel modifier) | `FACADE_KIT_Tower_Aluminium` |
-| `SHELL_Tower_CornerColumn` | one row of panels round the corner, **Array** modifier up the height, Bevel | 〃 |
+| `SHELL_Tower_CornerColumn` | rows of flat panels round the corner; grey behind the seams (fronts only: a quarter of the model's triangles went into the unseen backs before) | 〃 |
 | `SHELL_Tower_Cladding`, `…CladdingSlot`, `…EdgeFins`, `…CrownFins`, `…CrownGlass` | white panel sides with seams, glass slot, edge brackets, crown floor | 〃 |
 | `SHELL_Roof_Overhang`, `…OverhangRibs` | flared overhang: copper underside, white edge, light insets, ribs | `FACADE_KIT_Roof` |
 | `SHELL_Gallery_Slabs`, `…Railings`, `…Columns` | gallery floors and ceilings, near-black slab edges, downlights, glass railings with steel posts, handrail and shoe, white columns | `FACADE_KIT_Galleries` |
@@ -74,7 +74,7 @@ pavement every `stair_every` metres (`INT_b1_StreetStair_<n>`), landings that ar
 (`ground_opening`); the viewer cuts the surroundings open there.
 
 There is one object per family, with few materials, so the three.js scene stays under about 1,000 draw calls.
-Medhanialem (2026-12-23, with the joined lower floors, the stairs and the underground): about 3.2 MB GLB, 237 k triangles, 900 primitives in the file (the viewer draws them in far fewer calls: `web/src/three/batch.ts`).
+Medhanialem (2026-12-23, with the joined lower floors, the stairs and the underground): about 2.2 MB GLB (433 KB over the line), 184 k triangles, 900 primitives in the file (the viewer draws them in far fewer calls: `web/src/three/batch.ts`).
 Shops are separate objects so they can be clicked.
 
 **Shop ↔ unit.** With `shops.modules: per_unit`, each stretch of the front where one unit stands behind the glass becomes one shop.

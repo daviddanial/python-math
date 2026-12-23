@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { Icon } from '../icons';
 import { floorLabel, floorOrder } from './floors';
 import type { Side } from './rooms';
 import { SHOP_KINDS, exampleKind, type ShopKind } from './shopKinds';
@@ -79,7 +80,8 @@ export function ModelCredits() {
   );
 }
 
-/** The bar over the 3D while walking: where you are, how to move, Night or Day, back to the door, full screen, stop. */
+/** Over the 3D while walking, and as little of it as possible: where you are and the shop in front (top left), how to move (for
+ *  the first seconds, then behind the "?"), and at the foot Night or Day, back to the door, full screen, stop. */
 export function WalkPanel({ floorName, unit, night, onNight, onHome, onStop, fullScreenOf, children }: {
   floorName?: string | null; unit?: string | null; night: boolean; onNight: () => void; onHome: () => void; onStop: () => void;
   fullScreenOf?: RefObject<HTMLElement | null>;
@@ -90,17 +92,27 @@ export function WalkPanel({ floorName, unit, night, onNight, onHome, onStop, ful
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else fullScreenOf?.current?.requestFullscreen?.().catch(() => {});
   };
+  const [help, setHelp] = useState(true), ready = !!floorName;
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => setHelp(false), 10_000);
+    return () => clearTimeout(t);
+  }, [ready]);
   return (
     <div className="walk-panel" role="group" aria-label="Walk">
-      <p className="walk-hint"><b>{floorName ?? 'Getting ready…'}{unit ? ` · in ${unit}` : ''}</b>
-        <span> · <span className="on-mouse">Click</span><span className="on-touch">Tap</span> the floor to walk there, a door to go in, a stair to take it · drag to look round</span>
-        <span className="walk-keys"> · W A S D or arrows, Shift = faster</span></p>
-      {children}
-      <div className="walk-buttons">
-        <button onClick={onNight} aria-pressed={night}>{night ? 'Day' : 'Night'}</button>
-        <button onClick={onHome}>Main door</button>
-        {canFull && <button onClick={full}>Full screen</button>}
-        <button className="secondary" onClick={onStop}>Stop walking</button>
+      <div className="walk-top on3d">
+        <p className="walk-hint"><b>{floorName ?? 'Getting ready…'}{unit ? ` · in ${unit}` : ''}</b>
+          <button className="ask" aria-label="How to walk" aria-expanded={help} title="How to walk" onClick={() => setHelp(!help)}>?</button></p>
+        {children}
+      </div>
+      {help && ready && <p className="walk-help on3d">
+        <span className="on-mouse">Click</span><span className="on-touch">Tap</span> the floor to walk there, a door to go in, a stair to take it. Drag to look round.
+        <span className="walk-keys"> Keys: W A S D or the arrows, Shift = faster.</span></p>}
+      <div className="walk-buttons on3d">
+        <button className="ico" onClick={onNight} aria-pressed={night}><Icon name={night ? 'sun' : 'moon'} size={16} />{night ? 'Day' : 'Night'}</button>
+        <button className="ico" onClick={onHome}><Icon name="door" size={16} />Main door</button>
+        {canFull && <button className="ico" onClick={full}><Icon name="expand" size={16} />Full screen</button>}
+        <button className="ico" onClick={onStop}><Icon name="close" size={16} />Stop<span className="more"> walking</span></button>
       </div>
     </div>
   );

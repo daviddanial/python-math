@@ -143,6 +143,8 @@ def main():
                                                  "geometry_source": layout.get("geometry_source", "cad")})
     if layout.get("left_out"):   # units of the app without a room in this plan (rough_to_layout init): tools/validate.mjs lets them pass
         bld["left_out"] = json.dumps(layout["left_out"], separators=(",", ":"))
+    for k, v in (layout.get("place") or {}).items():   # front_bearing_deg, lat, lon, utc_offset: where the sun stands (web/src/three/sun.ts)
+        bld[k] = float(v)
     common_mat = material("MAT_COMMON", (0.82, 0.82, 0.8, 1))
 
     top = 0.0

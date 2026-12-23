@@ -151,6 +151,10 @@ if [ -n "${SITE_GLB:-}" ] && [ "$SITE_GLB" != none ]; then
     echo "WARNING: SITE_GLB=$SITE_GLB not found: the 3D view shows the building without its surroundings" >&2
   fi
 fi
+# .br and .gz copies: the web server sends these (web/nginx.conf), about a fifth of the model's size. They are made here and never go to git.
+PACK=("$OUT/published/$FILE"); [ -f "$OUT/published/${BUILDING}_site.glb" ] && PACK+=("$OUT/published/${BUILDING}_site.glb")
+node web/scripts/precompress.mjs "${PACK[@]}" && chmod 644 "$OUT/published/"*.br "$OUT/published/"*.gz 2>/dev/null \
+  || echo "NOTE: no compressed copies (node 20.12+ makes them); the web server then compresses the model itself, a little less well" >&2
 
 step "8/8 register as the active model"
 GEOM=${GEOM:-$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('geometry_source','cad'))" "$OUT/layout.json")}

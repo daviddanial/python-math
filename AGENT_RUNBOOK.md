@@ -128,13 +128,15 @@ Log in as admin and tick each box (phone checks: browser at 390 px wide or a rea
   - Parking opens in **Gate** mode: exit → pay (cash / telebirr / CBE Birr / other; transaction ID needed for non-cash) → receipt on screen and printed (auto-print option);
   - the "Look" menu on the 3D view: Soft / Sharp / Blueprint / Night;
   - Settings → SMS: Amharic + English default texts; the firmer repeat-late warning is **off** until ticked.
+- [ ] **3D view** (`docs/3D_VIEW.md`): Front / Entrance / Corner / Tower / Top each show what they say; **Time** at 9:00 has sun on the front,
+  at 19:30 dusk with lit windows; a click on a unit shows its card on the picture; streets and trees stand round the building, on the QR page too.
 - [ ] **Walk inside + Night** (`docs/WALK_AND_NIGHT.md`, "Check after a deploy"):
   - Dashboard → Walk inside starts at the main door; two clicks on the floor walk you into the hall, a click on the stair at its end takes you to floor 1.
   - Lift → 2 lands on the corridor, not inside a shop.
   - Floor 3 → click a unit → **Inside**: a furnished room, marked "example"; choose another kind under "shown as", **Save for this unit**, reload: it stays.
   - Night: lamps glow, and the sign boards glow but stay blank. Day goes back.
   - Numbers ticked while walking: the numbers are on the shop walls near you.
-  - The QR page on a phone: Walk inside, tap, drag, lift, Night, Stop walking.
+  - The QR page on a phone: Walk inside, tap, drag, lift, Night, Stop.
 
 ## 6. Phase 4: 3D pipeline with SAMPLE drawings (proves the toolchain)
 
@@ -251,6 +253,10 @@ Medhanialem's spec also has (owner photos 2026-12-21/22, details in `blender/FAC
 - **Surroundings:** `projects/<name>/3d/site.glb` (Sculta → Blender, or `cad/surroundings_from_osm.py`) is compressed by
   `tools/optimize_site.mjs` and published as `<code>_site.glb` next to the model (step 7; `SITE_GLB=none` leaves it out).
   The 3D view loads it with `?v=<model version>` so a new version is never served from the cache.
+- **Compressed copies:** step 7 also writes `.br` and `.gz` beside the published model and surroundings (needs Node 20.12+). The web
+  server sends those: about 0.4 MB instead of 2.2 MB. They are git-ignored; never edit a published model without making them again
+  (`node web/scripts/precompress.mjs 3d-build/published/<file>.glb`).
+- **How the 3D view looks, loads and draws**, its files and what to keep when changing it: `docs/3D_VIEW.md`.
 - **Joined shops, stairs, a floor under the ground** (rough spec `x_m`, `part_of`, `use`, `stairs:`, `key: b1`, `split_like`;
   `cad/ROUGH_MODE.md` §2) and `underground:` in the facade spec, read by **`blender/underground_kit.py`** (between the facade and
   the interior kit). The units in the app must match the plan: `scripts/project.sh <name> lower-floors` joins them as

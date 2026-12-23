@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { patchCorridor, setVisit } from './indoors';
 import { lampsIn } from './light';
 import type { Ring } from './ground';
+import type { Place } from './sun';
 import { FloorPlan, Rooms, type Room, type RoomLook, type Solid, type Stair } from './rooms';
 import { Layered, PICK_LAYER, UnitBatch, mergeByMaterial, mergeEdges, partsOf, solid, type Part } from './batch';
 import { floorOrder } from './floors';
@@ -66,6 +67,7 @@ function doorsAt(steel: THREE.Mesh[], toRoot: THREE.Matrix4) {
  */
 export class BuildingModel {
   geometrySource = 'cad';
+  place: Partial<Place> = {};             // where it stands, if the plan file says so (three/sun.ts)
   hasFacade = false;                                  // detailed facade from blender/facade_kit.py (not just the plain glass box)
   readonly pieces = new Map<string, Piece>();         // model piece → its meshes
   readonly floors = new Map<string, FloorInfo>();     // lowest first
@@ -103,6 +105,7 @@ export class BuildingModel {
       const x = o.userData;
       if (x.facade_kit || x.kind === 'shopfront') this.hasFacade = true;
       if (x.kind === 'building' && x.geometry_source) this.geometrySource = String(x.geometry_source);
+      if (x.kind === 'building' && x.front_bearing_deg !== undefined) this.place = { bearing: +x.front_bearing_deg, ...(x.lat !== undefined && x.lon !== undefined ? { lat: +x.lat, lon: +x.lon } : {}), ...(x.utc_offset !== undefined ? { zone: +x.utc_offset } : {}) };
       // the plan's metres (x, y to the back) are this frame's (x, -z)
       if (typeof x.ground_opening === 'string') this.opening.push(...(JSON.parse(x.ground_opening) as number[][][]).map((r) => r.map(([px, py]): [number, number] => [px, -py])));
       if (x.kind === 'shopfront' && x.unit_number) this.fronted.add(String(x.unit_number));

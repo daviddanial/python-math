@@ -1,14 +1,18 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bounds, OrbitControls } from '@react-three/drei';
+import type { Box3 } from 'three';
 import { api, ApiError, buildingApi } from '../lib/api';
 import { daysLabel, etb } from '../lib/format';
 import type { Floor, Tenant } from '../lib/types';
 import { useLoad } from '../lib/useLoad';
-import { Building, LOOKS, SiteLayer, lookColor, STATUS_COLORS, type DisplayStatus, type Draft, type FloorPoint, type Hover, type Look, type Pick } from '../three/Building';
+import { Icon } from '../icons';
+import { Building, LOOKS, SiteLayer, STATUS_COLORS, type CameraPresetReq, type DisplayStatus, type Draft, type FloorPoint, type Hover, type Look, type Pick } from '../three/Building';
 import { Lights } from '../three/light';
+import { sunStateForHour, type Place } from '../three/sun';
 import { SkyDome } from '../three/Night';
 import { Picture } from '../three/Picture';
 import { ModelProgress, Stage } from '../three/Stage';
+import { Legend, MapBy, ViewBar, useSite } from '../three/ViewHud';
 import { RefitOnExit } from '../three/Walk';
 import { floorLabel, floorOrder } from '../three/floors';
 import type { Side } from '../three/rooms';
@@ -32,7 +36,8 @@ interface Summary {
 const FACADE_KEY = 'destabet.hideFacade';
 const NO_UNITS: Record<string, { status: DisplayStatus; shopType?: string | null }> = {};
 
-export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange }: {
+export function Building3D({ title = '3D Building', canEdit = false, editUnit = null, focusFloor, onFloorChange, tools }: {
+  tools?: ReactNode;           // more buttons for the line above the 3D (Dashboard: the list of floors)
   focusFloor?: string | null; // Dashboard floor list: show the building up to this floor (null = all)
   onFloorChange?: (floorKey: string | null) => void; // the floor strip on the 3D changed the floor (Dashboard keeps its list in step)
   title?: string;
@@ -59,7 +64,9 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const [err, setErr] = useState<string | null>(null);
   // own key: 'destabet.look' is the app's Look (theme, buttons …) and must not be overwritten by the 3D look
   const [look, setLookState] = useState<Look>(() => { try { const v = localStorage.getItem('destabet.look3d'); return LOOKS.some((l) => l.id === v) ? v as Look : 'soft'; } catch { return 'soft'; } });
-  const setLook = (l: Look) => { setLookState(l); try { localStorage.setItem('destabet.look3d', l); } catch { /* private mode */ } };
+  const setLook = (l: Look) => { setLookState(l); setHour(null); try { localStorage.setItem('destabet.look3d', l); } catch { /* private mode */ } };
+  const [hour, setHour] = useState<number | null>(null);   // the time of day chosen on the clock; null = the light of the look
+  const [view, setView] = useState<CameraPresetReq | null>(null);
   // 3D map editing (merged units, closed alleys, corridor shelves)
   const map = useLoad(() => buildingApi<MapData>('/map'), []);
   const [mapData, setMapData] = useState<MapData | null>(null);
@@ -71,17 +78,10 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [drawFloor, setDrawFloor] = useState('');
   const [modelUnits, setModelUnits] = useState<string[]>([]);
-  const [siteUrl, setSiteUrl] = useState<string | null>(null);
   const [showSite, setShowSite] = useState(true);
   const [showLabels, setShowLabels] = useState(false);  // red unit numbers + floor names on the 3D model: off until ticked (owner, 2026-12-22)
-  useEffect(() => { // Sculta site model (roads, kerbs, islands, neighbours), if published next to the building model
-    const u = model.data?.url; if (!u) return;
-    const su = u.replace(/(_v\d+)?\.glb(\?.*)?$/, '_site.glb');
-    if (su === u) return;
-    // ?v=: /models/ is cached for a year as immutable, and the site file keeps its name, so a new model version
-    // (the site is republished with it by scripts/build_3d.sh) must also give the site a new address
-    fetch(su, { method: 'HEAD' }).then((r) => { if (r.ok) setSiteUrl(`${su}?v=${model.data?.version ?? 0}`); }).catch(() => {});
-  }, [model.data?.url]);
+  const [shown, setShown] = useState(false), onShown = useCallback(() => setShown(true), []);   // the building is on the screen: now the surroundings
+  const siteUrl = useSite(model.data, shown);   // roads, kerbs, islands, neighbours, trees
   const [snap, setSnap] = useState(0.5);                       // corners snap to this many metres (0 = off)
   const [drawHow, setDrawHow] = useState<DrawHow>('rect');   // rectangle (2 clicks), corners, pencil, or exact size
   const [size, setSize] = useState({ w: 3, d: 4 });
@@ -102,7 +102,9 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   // Walk inside: eye level, from the main door (three/Walk.tsx). The floor strip is the lift while walking.
   const walk = useWalk(), walking = walk.walking, walkFloor = walk.floor;
   const wrapRef = useRef<HTMLDivElement>(null);
-  const night = look === 'night';
+  const [built, setBuilt] = useState<{ above: Box3; place: Partial<Place> } | null>(null);   // how big the model is and where it stands
+  const sun = useMemo(() => (hour === null ? null : sunStateForHour(hour, built?.place)), [hour, built]);
+  const night = sun ? sun.nightFactor >= 0.55 : look === 'night';
   const dayLook = useRef<Look>(look === 'night' ? 'soft' : look);   // Night ↔ the day look chosen before
   useEffect(() => { if (look !== 'night') dayLook.current = look; }, [look]);
   const startWalk = () => { setEditing(false); setTool('choose'); setDraft(null); setSpin(false); walk.home(); };
@@ -184,6 +186,7 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
     const id = units.data?.find((u) => u.unitNumber === unit)?.id;
     try { await api(`/units/${id}`, { method: 'PATCH', body: { shopType } }); setErr(null); statusMap.reload(); } catch (e) { setErr((e as Error).message); }
   }
+  const counts = useMemo(() => { const n: Partial<Record<DisplayStatus, number>> = {}; for (const { status } of Object.values(statuses)) n[status] = (n[status] ?? 0) + 1; return n; }, [statuses]);
   const names = useMemo(() => Object.fromEntries((floors.data ?? []).map((f) => [f.floorKey, f.name])), [floors.data]);
   // the small card beside the mouse: written straight into the page, so moving the mouse never redraws the dashboard
   const tip = useRef<HTMLDivElement>(null);
@@ -202,54 +205,85 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
   }
   const refresh = () => { setDialog(null); statusMap.reload(); setPick(pick ? { ...pick } : null); };
 
+  // what is chosen: a floor in numbers, or a unit with its tenant, its dates and what is still to be paid
+  const floorOf = pick?.kind === 'floor' ? floors.data?.find((x) => x.floorKey === pick.floorKey) : null;
+  const card = floorOf ? (
+    <><h3>{floorOf.name}</h3>
+      {floorOf.totalUnits ? <p>{floorOf.totalUnits} units · {floorOf.rentedUnits} rented · {floorOf.freeUnits} free{floorOf.underMaintenance ? ` · ${floorOf.underMaintenance} maintenance` : ''}</p>
+        : <p>The shops below reach up to this floor; it has no units of its own.</p>}
+      {cutaway === floorOf.floorKey && <p className="muted">{hideShell ? '' : 'Cut through the facade. '}Click a unit to see more.</p>}</>
+  ) : pick?.kind === 'unit' ? (summary ? (
+    <><h3>Unit {summary.unit.unitNumber} <Badge value={summary.displayStatus} /></h3>
+      <p>{summary.unit.floorName} · {etb(summary.unit.rentGross)} / month{summary.unit.sizeM2 ? ` · ${summary.unit.sizeM2} m²` : ''}</p>
+      {summary.tenant ? <p><b>{summary.tenant.fullName}</b>{summary.tenant.phone ? ` · ${summary.tenant.phone}` : ''}
+        {summary.late && <LateFlag flag={summary.late.lateFlag} overdueDays={summary.late.overdueDays} latePayments12m={summary.late.latePayments12m} />}</p> : null}
+      {summary.lease && (
+        <ul>
+          <li>Rent: {daysLabel(summary.lease.rentDays)}</li>
+          <li>Bill: {daysLabel(summary.lease.billDays, 'No bill date')}</li>
+          <li>Contract: {daysLabel(summary.lease.contractDays)}</li>
+        </ul>
+      )}
+      {summary.openPenalties.length > 0 && <p className="neg">Open penalties: {summary.openPenalties.map((p) => etb(p.amount)).join(', ')}</p>}
+      {summary.parking.length > 0 && <p>Parked: {summary.parking.map((p) => `${p.plate} (${p.spaceId ?? '—'})`).join(', ')}</p>}
+      {(summary.unit.equipment || summary.unit.problems) && <p className="muted">{summary.unit.equipment && <>Equipment: {summary.unit.equipment}<br /></>}{summary.unit.problems && <>Problems: {summary.unit.problems}</>}</p>}
+      {summary.tenant && (
+        <div className="row">
+          <button onClick={() => openDialog('rent')}>Collect Rent</button>
+          <button className="secondary" onClick={() => openDialog('bill')}>Add Bill</button>
+        </div>
+      )}</>
+  ) : <h3>Unit {pick.unitNumber}</h3>) : null;
+
   if (model.data === null) {
     return <section><h2>3D Building</h2><div className="card">No 3D model is registered yet. Build one with <code>scripts/build_3d.sh</code> (see AGENT_RUNBOOK.md, Phase 5).</div></section>;
   }
   return (
     <section className="viewer">
-      <div className="toolbar">
-        <h2>{title}</h2>
-        <label className="check"><input type="checkbox" checked={hideShell} onChange={(e) => setHideShell(e.target.checked, true)} /> Hide facade</label>
-        <label className="check"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> Numbers</label>
-        {siteUrl && <label className="check"><input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Site</label>}
-        {siteUrl && showSite && <span className="muted" style={{ fontSize: 11 }}>Map © OpenStreetMap contributors (ODbL)</span>}
-        <button className={walking ? 'active' : 'secondary'} onClick={() => (walking ? stopWalk() : startWalk())} disabled={editing}
+      <div className="toolbar view-tools">
+        <h2 className="sr-only">{title}</h2>
+        {tools}
+        <button className={`ico${walking ? ' active' : ''}`} onClick={() => (walking ? stopWalk() : startWalk())} disabled={editing}
           title={editing ? 'Close the map editor first (Done editing)' : 'See the building as a visitor would, at eye level: start at the main door and click the floor to walk'}>
-          {walking ? 'Stop walking' : 'Walk inside'}</button>
-        {canEdit && <button className={editing ? 'active' : 'secondary'} disabled={walking} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); setTool('choose'); }}>
-          {editing ? 'Done editing' : 'Edit 3D map'}</button>}
+          <Icon name="walk" size={17} />{walking ? 'Stop walking' : 'Walk inside'}</button>
+        {canEdit && <button className={`ico ${editing ? 'active' : 'secondary'}`} disabled={walking} onClick={() => { setEditing(!editing); setDraft(null); setPick(null); setTool('choose'); }}>
+          <Icon name="edit" size={16} />{editing ? 'Done editing' : 'Edit 3D map'}</button>}
+        <span className="toggles">
+          <label className="check"><input type="checkbox" checked={hideShell} onChange={(e) => setHideShell(e.target.checked, true)} /> Hide facade</label>
+          <label className="check"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> Numbers</label>
+          {siteUrl && <label className="check"><input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Site</label>}
+        </span>
+        <select value={look} onChange={(e) => setLook(e.target.value as Look)} aria-label="3D look">{LOOKS.map((l) => <option key={l.id} value={l.id}>Look: {l.label}</option>)}</select>
         {(geometrySource === 'rough' || model.data?.geometrySource === 'rough') && (
           <span className="badge approx" title="Built from a photo and rough sizes, not from measured plans. Unit positions and sizes are indicative only.">
             Approximate layout (not measured)
           </span>
         )}
-        <select value={look} onChange={(e) => setLook(e.target.value as Look)} aria-label="3D look">{LOOKS.map((l) => <option key={l.id} value={l.id}>Look: {l.label}</option>)}</select>
-        <span className="legend">{Object.entries(STATUS_COLORS).map(([k, c]) => <span key={k}><i style={{ background: lookColor(c, look, k) }} />{k.replace(/_/g, ' ')}</span>)}</span>
       </div>
       <ErrorBox error={model.error ?? statusMap.error ?? err} />
-      <div className="viewer-body">
-        <div className={`canvas-wrap${walking ? ' walking' : ''}`} ref={wrapRef} style={{ background: LOOKS.find((l) => l.id === look)?.back }}>
+      <div className={`viewer-body${editing ? ' editing' : ''}`}>
+        <div className={`canvas-wrap${walking ? ' walking' : ''}`} ref={wrapRef} style={{ background: sun?.bg ?? LOOKS.find((l) => l.id === look)?.back }}>
           {model.data && (
             <ModelBoundary>
               <Stage>
-                <Lights mode={night ? 'night' : look === 'blueprint' ? 'flat' : 'day'} />
-                {(walking || night) && <SkyDome night={night} />}
+                <Lights mode={sun ? 'day' : night ? 'night' : look === 'blueprint' ? 'flat' : 'day'} sun={sun} />
+                {(walking || night || sun) && <SkyDome night={night} nightFactor={sun?.nightFactor} sky={sun?.dome} />}
                 <Suspense fallback={null}>
                   <Bounds fit clip observe={!walking} margin={1.05}>
                     <Building url={model.data.url} status={status} selected={pick} cutawayAbove={cutaway} hideShell={hideShell} onPick={handlePick}
-                      look={look} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
+                      look={look} nightFactor={sun?.nightFactor} cameraPreset={view} planFloor={drawing && drawFloor ? drawFloor : null} links={mapData?.links} shapes={mapData?.shapes} draft={drawing ? draft : null}
                       labels={showLabels} floorNames={names}
                       onFloorPoint={drawing && drawHow !== 'pencil' ? addPoint : undefined}
                       onFloorPointerDown={drawing && drawHow === 'pencil' ? pencilDown : undefined}
                       onFloorPointerMove={drawing && drawHow === 'pencil' ? pencilMove : undefined}
                       onFloorPointerUp={drawing && drawHow === 'pencil' ? pencilUp : undefined}
-                      marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.onAt} kinds={kinds} onSides={setSides} onHover={onHover}
-                      onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); }} />
+                      marks={editing ? marks : undefined} walk={walk.req} onWalk={walk.onAt} kinds={kinds} onSides={setSides} onHover={onHover} onShown={onShown}
+                      onInfo={(i) => { setGeometrySource(i.geometrySource); setModelUnits(i.modelUnits); setHasFacade(i.hasFacade); setBuilt(i); }} />
                     <RefitOnExit walking={walking} />
                   </Bounds>
                 </Suspense>
-                {siteUrl && showSite && (
-                  <Suspense fallback={null}><SiteLayer url={siteUrl} bg={LOOKS.find((l) => l.id === look)!.bg} /></Suspense>
+                {siteUrl && showSite && built && (
+                  <Suspense fallback={null}><SiteLayer url={siteUrl} around={built.above} bg={sun?.bg ?? LOOKS.find((l) => l.id === look)!.bg} /></Suspense>
                 )}
                 {!walking && <OrbitControls makeDefault autoRotate={spin} autoRotateSpeed={1.6} onStart={() => setSpin(false)} />}
                 <Picture night={night} walking={walking} />
@@ -277,54 +311,38 @@ export function Building3D({ title = '3D Building', canEdit = false, editUnit = 
             </nav>
           )}
           {walking && <WalkPanel floorName={stripFloors.find((f) => f.floorKey === walkFloor)?.name} unit={walk.unit} night={night}
-            onNight={() => setLook(night ? dayLook.current : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef}>
+            onNight={() => setLook(night ? (look === 'night' ? dayLook.current : look) : 'night')} onHome={walk.home} onStop={stopWalk} fullScreenOf={wrapRef}>
             {walk.open && walkFloor && <ShownAs unit={walk.open} floorKey={walkFloor} stored={shops[walk.open]} tried={walk.tried[walk.open]} example={walk.example} onTry={walk.show}
               onSave={canEdit && units.data?.some((u) => u.unitNumber === walk.open) ? saveKind : undefined} />}
             {inPerson}</WalkPanel>}
           {walking && <ModelCredits />}
-          {inPerson && !walking && <div className="spot-bar">{inPerson}</div>}
-          {cutaway !== null && !drawing && !walking && !inPerson && (
-            <div className="floor-hint">{stripFloors.find((f) => f.floorKey === cutaway)?.name ?? cutaway}{hideShell ? '' : ' · cut through the facade'} · click a unit</div>
+          {!walking && !editing && card && (
+            <aside className="unit-card on3d" aria-label="What is chosen">
+              <button className="ico ask" aria-label="Close" onClick={() => setPick(null)}><Icon name="close" size={14} /></button>
+              {card}
+              {inPerson && <div className="spot-bar">{inPerson}</div>}
+            </aside>
+          )}
+          {!walking && !editing && !card && (
+            <div className="floor-hint">{cutaway === null ? 'Click a unit or a floor' : `${stripFloors.find((f) => f.floorKey === cutaway)?.name ?? cutaway}${hideShell ? '' : ' · cut through the facade'} · click a unit`}</div>
+          )}
+          {!walking && (
+            <div className="view-foot">
+              {(hideShell || cutaway !== null) ? <Legend counts={counts} look={look} /> : <span />}
+              {!drawing && <ViewBar hour={hour} onHour={(h) => { if (look === 'night') setLookState('soft'); setHour(h); }}
+                onView={(id) => { setSpin(false); if (cutaway !== null) chooseFloor(null); setView((v) => ({ id, seq: (v?.seq ?? 0) + 1 })); }} />}
+              {siteUrl && showSite ? <MapBy /> : <span />}
+            </div>
           )}
         </div>
-        <aside className="panel">
-          {editing && mapData && units.data ? (
+        {editing && mapData && units.data && (
+          <aside className="panel">
             <MapEditor units={units.data} map={mapData} modelUnits={modelUnits} pick={pick} setPick={setPick} tool={tool} setTool={setTool} onMarks={setMarks}
               unitId={unitId} setUnitId={setUnitId} draft={draft} setDraft={setDraft} drawFloor={drawFloor} setDrawFloor={setDrawFloor}
               snap={snap} setSnap={setSnap} drawHow={drawHow} setDrawHow={setDrawHow} size={size} setSize={setSize}
               floors={floors.data ?? []} onChanged={(m) => { setMapData(m); statusMap.reload(); }} />
-          ) : <>
-          {!pick && <p className="muted">Click a unit or a floor slab.</p>}
-          {pick?.kind === 'floor' && (() => {
-            const f = floors.data?.find((x) => x.floorKey === pick.floorKey);
-            return f ? <><h3>{f.name}</h3><p>{f.totalUnits} units · {f.rentedUnits} rented · {f.freeUnits} free · {f.underMaintenance} maintenance</p></> : null;
-          })()}
-          {summary && (
-            <>
-              <h3>Unit {summary.unit.unitNumber} <Badge value={summary.displayStatus} /></h3>
-              <p>{summary.unit.floorName} · {etb(summary.unit.rentGross)} / month{summary.unit.sizeM2 ? ` · ${summary.unit.sizeM2} m²` : ''}</p>
-              {summary.tenant ? <p><b>{summary.tenant.fullName}</b>{summary.tenant.phone ? ` · ${summary.tenant.phone}` : ''}
-                {summary.late && <LateFlag flag={summary.late.lateFlag} overdueDays={summary.late.overdueDays} latePayments12m={summary.late.latePayments12m} />}</p> : <p>Free unit</p>}
-              {summary.lease && (
-                <ul>
-                  <li>Rent: {daysLabel(summary.lease.rentDays)}</li>
-                  <li>Bill: {daysLabel(summary.lease.billDays, 'No bill date')}</li>
-                  <li>Contract: {daysLabel(summary.lease.contractDays)}</li>
-                </ul>
-              )}
-              {summary.openPenalties.length > 0 && <p className="neg">Open penalties: {summary.openPenalties.map((p) => etb(p.amount)).join(', ')}</p>}
-              {summary.parking.length > 0 && <p>Parked: {summary.parking.map((p) => `${p.plate} (${p.spaceId ?? '—'})`).join(', ')}</p>}
-              <p className="muted">Equipment: {summary.unit.equipment || 'not specified'} · Problems: {summary.unit.problems || 'not specified'}</p>
-              {summary.tenant && (
-                <div className="row">
-                  <button onClick={() => openDialog('rent')}>Collect Rent</button>
-                  <button onClick={() => openDialog('bill')}>Add Bill</button>
-                </div>
-              )}
-            </>
-          )}
-          </>}
-        </aside>
+          </aside>
+        )}
       </div>
       {dialog?.kind === 'rent' && <CollectRent tenant={dialog.tenant} onClose={() => setDialog(null)} onSaved={refresh} />}
       {dialog?.kind === 'bill' && <BillPayment tenant={dialog.tenant} onClose={() => setDialog(null)} onSaved={refresh} />}

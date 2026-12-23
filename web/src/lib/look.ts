@@ -1,3 +1,5 @@
+import { firstCompany } from './first';
+
 // The app's look (Settings → Look): building-coloured theme, button style, status tags and table density,
 // set by the admin for everyone. Applied as <html data-theme=… data-buttons=… data-tags=… data-density=…>;
 // remembered on the device so the next start does not flash.
@@ -51,5 +53,5 @@ export const savedLook = (): Look => {
 /** At start: the remembered look at once, then the admin's current choice from the server. */
 export function initLook() {
   applyLook(savedLook());
-  fetch('/api/v1/public/branding').then((r) => (r.ok ? r.json() : null)).then((b) => b?.look && applyLook(fullLook(b.look))).catch(() => {});
+  void firstCompany().then((b) => { if (b?.look) applyLook(fullLook(b.look)); });
 }

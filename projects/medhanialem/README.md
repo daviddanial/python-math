@@ -94,6 +94,7 @@ Other commands:
 - `scripts/project.sh medhanialem units FILE.csv [--apply]`: add units later. It is a dry run without `--apply`.
 - `scripts/project.sh medhanialem lower-floors [--apply] [--end-leases]`: join the shops of the two lower floors and add the
   underground, as `lower_floors.csv` says. Once, for an app that was filled before 2026-12-23 (`LLM_INSTRUCTIONS.md` §7a).
+- `scripts/project.sh medhanialem shops [--demo|FILE.csv] [--apply]`: the kind of business in each unit (`unit,shop_type`), for the 3D person view.
 - `check`: smoke tests.
 - `status`, `logs`, `down` (stop and keep the data).
 
@@ -101,7 +102,7 @@ Keep `units.csv` and `rough_spec.yaml` once they hold real data. They contain re
 Photos and `projects/medhanialem/.env` are never committed (git-ignored).
 
 ### Ready-made 3D files (`3d/`)
-- `medhanialem_demo.glb`: the app model for the demo units, **with the detailed facade**, the stairs and the underground (3.2 MB, 79 clickable shop fronts).
+- `medhanialem_demo.glb`: the app model for the demo units, **with the detailed facade**, the stairs and the underground (2.2 MB, 79 clickable shop fronts).
   `scripts/project.sh … model` publishes it when Blender is missing.
 - `medhanialem.blend`: the same model for desktop Blender (collections `FACADE_KIT_*`, the front as a Bezier curve). See `blender/FACADE_DETAIL.md`.
 - `facade_report.md`: every facade value and where it came from (MAP / PHOTO / ASSUMED).
@@ -132,7 +133,7 @@ That was the list before the lower floors were joined. Since 2026-12-23 the DEMO
 - 401–413 (115 m²);
 - 501–506 … 1001–1006 (60 m², tower).
 
-`shops.DEMO.csv` holds invented kinds of business for them.
+`shops.DEMO.csv` holds invented kinds of business for them (`scripts/project.sh medhanialem shops --demo --apply`).
 
 **Never load it into the real database**: use `reset --yes` first.
 

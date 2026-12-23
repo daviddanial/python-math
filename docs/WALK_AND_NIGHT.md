@@ -8,7 +8,7 @@ comes from the published model.
 
 | | Computer | Phone |
 |---|---|---|
-| Start | **Walk inside** above the 3D | **Walk inside** at the top right of the 3D |
+| Start | **Walk inside** above the 3D | **Walk inside** at the foot of the 3D |
 | Walk somewhere | click the floor (a white ring shows where) | tap the floor |
 | Look round | drag | drag one finger |
 | Walk with keys | W A S D or the arrows, Shift = faster, Q / E turn, mouse wheel = a step | – |
@@ -18,7 +18,8 @@ comes from the published model.
 | See a shop's panel | click its wall or front: the panel opens as usual | tap a green (free) shop: it opens in the list |
 | Night / Day | **Night** in the walk bar (or Look: Night in the menu) | **Night** on the 3D or in the walk bar |
 | Back to the start | **Main door** | same |
-| Stop | **Stop walking** or Esc | **Stop walking** |
+| Stop | **Stop walking** or Esc | **Stop** |
+| How it works, again | **?** beside the floor's name (shown by itself for the first 10 seconds) | same |
 
 - The walk starts on the street, about 6 m in front of the **main door**, facing it. The door's glass opens.
   Walk into the entrance alley and the hall from there.
@@ -54,6 +55,8 @@ its things in it, one shop at a time, and only while walking.
 - **To change it on the spot:** stand at the shop and choose from **Unit … shown as**. That is only for your own screen
   until an admin or manager presses **Save for this unit**; then everybody sees it, on the QR page too.
 - **Or in the list:** Units → Edit → **Shown in 3D as**. "Not said: show an example" takes it back.
+- **Or all at once** from a list with the columns `unit,shop_type`: `scripts/project.sh medhanialem shops FILE.csv` shows what would
+  change, `--apply` writes it (`--demo`: the invented list `shops.DEMO.csv`).
 - Every interior fits itself to the unit's own outline and doors, so it also works for merged units and for units drawn
   in the map editor. There is always a free way from every door.
 - No brand names, logos or prices: signs, menus and posters are blank or pictures only.
@@ -70,11 +73,13 @@ its things in it, one shop at a time, and only while walking.
 
 ## How it works (for whoever maintains it)
 
+The 3D view itself (loading, light, drawing, all files): `docs/3D_VIEW.md`.
+
 Files, all in `web/src/three/`:
 - `Walk.tsx`: the walk controller, the stairs too. `walkmap.ts`: the walk map, the ways, where to stand at a door, which shop
   is ahead, how far one sees.
 - `model.ts`: what is in the loaded model: units, their pieces upstairs, shop fronts, stairs, the opening in the ground.
-- `ground.ts`: cuts the surroundings open where the underground floor lies open to the street.
+- `ground.ts`: cuts the surroundings open where the underground floor lies open to the street; paving and asphalt.
 - `WalkPanel.tsx`: the walk bar, the lift, **Unit … shown as** and `useWalk()`. Shared by `pages/Building3D.tsx` and
   `pages/Visitor.tsx`.
 - `rooms.ts`: a unit as a real room (walls, floor, ceiling, doors, light), made from its outline when somebody stands at it.

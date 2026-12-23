@@ -1,7 +1,7 @@
-# Facade kit report: medhanialem.blend
+# Facade kit report: m.blend
 
 - shop fronts: 79 (SHOP_* objects, each linked to the unit behind it)
-- facade objects: 198, faces before modifiers: 62416
+- facade objects: 198, faces before modifiers: 62868
 
 | value | is | source | note |
 |---|---|---|---|

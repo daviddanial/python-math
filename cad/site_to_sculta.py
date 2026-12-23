@@ -8,7 +8,9 @@ What it builds (all heights in metres, z up, same x/y as the building, so the tw
   roads      asphalt ribbons, top 0.04; width from the road class (ASSUMED, see site_from_map.json)
   sidewalks  3 m on each side of every road, top 0.15 (kerb height)
   islands    roundabout centre, splitter islands and medians (= holes in the road network), grass, top 0.25
-  context_*  the neighbours as plain massing in three muted tones; height from the map, else ASSUMED
+  marking    lane dashes on the bigger roads and zebra crossings where they reach the roundabout (DECORATIVE, not surveyed)
+  context_*  the neighbours as plain massing in three muted tones; height from the map, else ASSUMED. Outlines traced from
+             pictures have saw teeth: tidy() straightens them
   trees      street trees on the sidewalks, a seeded scatter (DECORATIVE, not surveyed)
 The building itself is NOT in here: it stays in its own GLB with the unit click targets.
 
@@ -75,6 +77,79 @@ def ext_list(ps, z0, z1, min_hole=0.5):
     return [s for s in (ext(p, z0, z1, min_hole) for p in ps) if s]
 
 
+def tidy(poly, tooth=1.6):
+    """An outline without its saw teeth: notches and spikes narrower than 2 x tooth go, then nearly straight edges become straight."""
+    if len(poly.exterior.coords) < 9:
+        return poly
+    how = {"join_style": "mitre", "mitre_limit": 2.0}
+    tooth = tooth if len(poly.exterior.coords) < 20 else 1.7 * tooth
+    p = poly.buffer(tooth, **how).buffer(-2 * tooth, **how).buffer(tooth, **how)
+    p = max(polys(p), key=lambda q: q.area, default=None)
+    if p is None or not 0.8 * poly.area < p.area < 1.25 * poly.area:
+        return poly
+    p = Polygon(p.exterior).simplify(1.5)
+    return p if p.is_valid and p.geom_type == "Polygon" else poly
+
+
+def bar(x, y, ux, uy, length, width):
+    """A painted bar: centre, direction, length along it, width across it."""
+    a, b = length / 2, width / 2
+    return [(round(x + ux * i * a - uy * j * b, 2), round(y + uy * i * a + ux * j * b, 2)) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+
+def along(line, at):
+    """The point `at` metres along a line and the direction there."""
+    p, q = line.interpolate(max(0.0, at - 0.5)), line.interpolate(min(line.length, at + 0.5))
+    d = math.hypot(q.x - p.x, q.y - p.y) or 1.0
+    m = line.interpolate(at)
+    return m.x, m.y, (q.x - p.x) / d, (q.y - p.y) / d
+
+
+def markings(car, road, islands):
+    """Lane dashes (3 m, 5 m apart) in the middle of the bigger roads, and a zebra crossing where such a road reaches the roundabout."""
+    big = [(g, r["width_m"]) for g, r in car if r["class"] in ("primary", "secondary", "tertiary") and g.length > 10]
+    inner = road.buffer(-0.25)
+    out, crossings = [], []
+    rounds = [p for p in islands if 200 < p.area and p.area / (math.pi * p.minimum_rotated_rectangle.length ** 2 / 64) > 0.8]
+    for isl in rounds:
+        c, r0 = isl.centroid, math.sqrt(isl.area / math.pi)
+        for g, w in big:
+            ring_road = max(Point(q).distance(c) for q in g.coords) < r0 + 1.2 * w
+            if ring_road:
+                continue
+            edge = c.buffer(r0 + 24, 48).exterior
+            for hit in getattr(g.intersection(edge), "geoms", [g.intersection(edge)]):
+                if hit.is_empty or hit.geom_type != "Point":
+                    continue
+                x, y, ux, uy = along(g, g.project(hit))
+                if any(math.hypot(x - a, y - b) < 9 for a, b in crossings):
+                    continue
+                crossings.append((x, y))
+                n = int((w - 1.0) // 1.1)
+                for k in range(n + 1):
+                    s = (k - n / 2) * 1.1
+                    q = bar(x - uy * s, y + ux * s, ux, uy, 3.4, 0.55)
+                    if inner.contains(Polygon(q)):
+                        out.append(q)
+    for i, (g, w) in enumerate(big):
+        near = [(h, v) for j, (h, v) in enumerate(big) if j != i and h.distance(g) < v]
+        for k in range(int(g.length // 8)):
+            x, y, ux, uy = along(g, 4 + k * 8)
+            p = Point(x, y)
+            if any(p.distance(Point(c)) < 7 for c in crossings):
+                continue
+            busy = False
+            for h, v in near:   # another carriageway over or beside this one: no line there
+                if h.distance(p) < v / 2 + 0.5:
+                    _, _, vx, vy = along(h, h.project(p))
+                    ends = min(h.project(p), h.length - h.project(p)) < 1.0 and abs(ux * vx + uy * vy) > 0.94
+                    busy = busy or not ends
+            q = bar(x, y, ux, uy, 3.0, 0.22)
+            if not busy and inner.contains(Polygon(q)):
+                out.append(q)
+    return out
+
+
 def rnd(i, k):   # same seeded hash idea as Sculta's rand(i, seed): repeatable jitter
     x = math.sin(i * 12.9898 + k * 78.233) * 43758.5453
     return x - math.floor(x)
@@ -96,7 +171,7 @@ def main():
     car = [(g, r) for g, r in lines if r["class"] not in ("footway", "path", "steps", "cycleway", "bridleway")]
     road = unary_union([g.buffer(r["width_m"] / 2, cap_style="round", join_style="round") for g, r in car]).intersection(sq)
     walk = unary_union([g.buffer(r["width_m"] / 2) for g, r in lines if (g, r) not in car]).intersection(sq)
-    nb = [Polygon(b["outline"]) for b in d["buildings"]]
+    nb = [tidy(Polygon(b["outline"])) for b in d["buildings"]]
     blocked = unary_union(nb + [own.buffer(0.3)])
     # islands = small holes in the road network (roundabout centre, splitter islands, medians)
     islands = [Polygon(h) for p in polys(road) for h in p.interiors if 15 < Polygon(h).area < 6000]
@@ -141,9 +216,18 @@ def main():
              "] | mat(\"asphalt\", color=(0.22, 0.23, 0.25), roughness=0.92)")
     L.append("sidewalks = [" + ", ".join(ext_list([p for p in polys(side) if p.area > 2], 0.0, 0.15)) +
              "] | mat(\"paving\", color=(0.78, 0.76, 0.71), roughness=0.9)")
-    if islands:
-        L.append("islands = [" + ", ".join(ext_list([p.buffer(-0.2) for p in islands], 0.0, 0.25)) +
+    forecourt = [p for p in islands if p.intersects(own)]   # streets all round the building: its own plot is paved, not a lawn
+    lawns = [p for p in islands if not p.intersects(own)]
+    if forecourt:
+        L.append("forecourt = [" + ", ".join(ext_list([p.buffer(-0.2) for p in forecourt], 0.0, 0.16)) +
+                 "] | mat(\"paving\", color=(0.78, 0.76, 0.71), roughness=0.9)")
+    if lawns:
+        L.append("islands = [" + ", ".join(ext_list([p.buffer(-0.2) for p in lawns], 0.0, 0.25)) +
                  "] | mat(\"grass\", color=(0.42, 0.53, 0.33), roughness=0.95)")
+    paint = markings(car, road, islands)
+    if paint:
+        L.append("marks = [" + ", ".join(f"extrude2d({ring(q)}, 0.04, 0.055)" for q in paint) +
+                 "] | mat(\"marking\", color=(0.93, 0.93, 0.90), roughness=0.8)")
     tones = [("context_light", (0.90, 0.89, 0.86)), ("context_mid", (0.84, 0.83, 0.80)), ("context_warm", (0.88, 0.85, 0.80))]
     for i, (b, poly) in enumerate(zip(d["buildings"], nb)):
         name, col = tones[i % 3]
@@ -160,7 +244,7 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     open(a.out, "w").write("\n".join(L) + "\n")
     print(f"{a.out}: {len(polys(road))} road pieces, {len(polys(side))} sidewalk pieces, {len(islands)} islands, "
-          f"{len(nb)} neighbours, {len(trees)} trees", file=sys.stderr)
+          f"{len(nb)} neighbours, {len(trees)} trees, {len(paint)} painted bars", file=sys.stderr)
     if a.run:
         base = os.path.splitext(a.out)[0]
         cmd = ["npx", "-y", "sculta-3d", "eval", "--strict", "--scene", "--out", base + ".glb", "--render", base + "_preview.png"]

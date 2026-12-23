@@ -85,7 +85,7 @@ def main():
     Z = lambda z: z - z_f
     zb = W.bottom
     get = bpy.data.materials.get
-    stone = material("MAT_STAIR_STONE", U("stone", "#8d8982"), 0.0, 0.55)
+    stone = material("MAT_STAIR_STONE", U("stone", "#a3a099"), 0.0, 0.55)
     nose = material("MAT_STAIR_NOSE", "#33322f", 0.0, 0.7)
     pave = material("MAT_WALK_PAVING", U("paving", "#aaa69d"), 0.0, 0.7)
     wall = get("MAT_WALL_RENDER") or material("MAT_WALL_RENDER", "#cbc6be", 0.0, 0.85)

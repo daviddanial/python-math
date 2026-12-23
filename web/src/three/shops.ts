@@ -171,6 +171,7 @@ class Shop {
   /** Clothes on a rail; `at` is its middle. The same piece a few times, then the next colour. */
   rail(at: Spot, wide: number, what: Thing, dyes: P3[], { pitch = 0.085, second, run = 3, size = 1 }: { pitch?: number; second?: P3; run?: number; size?: number } = {}) {
     this.put(shape((m) => { m.use(P.CHROME).tube([[-wide / 2, 0, 0], [wide / 2, 0, 0]], 0.0125, 8); }), at);
+    if (this.large) what = P.PLAIN.get(what) ?? what;
     const from = Math.floor(this.roll() * dyes.length);
     this.line(at.to(0, -0.002, 0), wide - 0.12, pitch, (p, i) => this.put(what, p.to(this.any(0.012), 0, 0, this.any(0.09)), dyes[(from + Math.floor(i / run)) % dyes.length], second, size));
   }
@@ -287,7 +288,10 @@ class Shop {
   /** Behind the shop windows, looking out. */
   windows(put: (at: Spot, i: number) => void, { pitch = 0.95, most = 99, size = 0.6 } = {}) {
     let n = 0;
-    for (const w of this.shows) this.row(w, Math.min(pitch, 0.99), size + 0.16, (at) => { if (n < most) put(at.to(0, 0, 0.12 + size / 2, Math.PI), n++); }, { most: Math.max(1, Math.floor(w.len / pitch)) });
+    for (const w of this.shows) {
+      let k = 0;   // a hall has long windows: every second place stays free
+      this.row(w, Math.min(pitch, 0.99), size + 0.16, (at) => { if (n < most && !(this.large && pitch < 1.5 && k++ % 2)) put(at.to(0, 0, 0.12 + size / 2, Math.PI), n++); }, { most: Math.max(1, Math.floor(w.len / pitch)) });
+    }
     return n;
   }
   /** Corners that nobody needs, the ones far from the door first. */
@@ -329,6 +333,14 @@ class Shop {
   /** Upright battens on a wall. */
   slats(at: Spot, wide: number, y0: number, y1: number, of: Stuff, pitch = 0.075) {
     this.put(shape((m) => { m.use(P.COAL).box(0, y0, 0.006, wide, y1 - y0, 0.01); m.use(of); const n = Math.floor(wide / pitch); for (let k = 0; k < n; k++) m.box((k - (n - 1) / 2) * pitch, y0, 0.026, pitch * 0.55, y1 - y0, 0.032); }), at);
+  }
+  /** In a hall every fifth bay is a small stage: battens, a step with a line of light, somebody wearing the clothes. */
+  stage(at: Spot, wide: number, of: Stuff, wear: (at: Spot) => void) {
+    this.slats(at, wide - 0.02, 0.14, 2.4, of);
+    this.put(shape((m) => {
+      m.use(P.WHITE).box(0, 0, 0.27, wide - 0.02, 0.14, 0.54, 0.012); m.use(P.LIGHT).box(0, 0.03, 0.538, wide - 0.1, 0.012, 0.012).box(0, 2.38, 0.075, wide - 0.1, 0.014, 0.02);
+    }), at);
+    wear(at.to(0, 0.14, 0.27));
   }
   rug(at: Spot, w: number, d: number, hex: string, edge = hex) { this.put(shape((m) => { m.use(paint(edge, 0)).box(0, 0.01, 0, w, 0.014, d, 0.004); m.use(paint(hex, 0)).box(0, 0.012, 0, w - 0.14, 0.014, d - 0.14); }), at); }
   /** A framed picture, its middle at height y: a few plain shapes in these colours. */
@@ -382,7 +394,8 @@ function mens(s: Shop) {
   const bay = (at: Spot, wide: number, i: number) => {
     const w = wide - 0.06;
     s.dark(at.to(0, 0, D / 2), wide, D);
-    if (i % 3 === 0) {   // shirts over trousers
+    if (s.large && i % 5 === 4) s.stage(at, wide, wood === P.WALNUT ? P.OAK : P.WALNUT, (q) => s.dummy(i % 2, q, i % 2 ? s.pick(...SHIRTS) : s.pick(...JACKETS), s.pick(...CHINOS)));
+    else if (i % 3 === 0) {   // shirts over trousers
       s.put(cabinet(wide, 2.4, D, [1.18], { of: wood, back }), at);
       s.rail(at.to(0, 2.12, D / 2), w, P.shirt, SHIRTS, { second: s.pick(WHITE_, SHIRTS[1]) }); s.rail(at.to(0, 1.02, D / 2), w, P.trousers, s.pick(CHINOS, DENIM), { pitch: 0.075 });
     } else if (i % 3 === 1) {   // folded, shoes on top
@@ -408,7 +421,7 @@ function mens(s: Shop) {
   const show = (at: Spot, i: number) => {
     if (i % 3 === 2) {   // a stand of shoes, as in the mall
       s.put(shape((m) => { m.use(P.WHITE); for (const x of [-0.42, 0.42]) m.box(x, 0, 0, 0.03, 1.65, 0.34); for (const h of [0.12, 0.5, 0.88, 1.26, 1.63]) m.box(0, h, 0, 0.82, 0.024, 0.34); m.use(P.LIGHT); for (const x of [-0.4, 0.4]) m.box(x, 0.1, 0.165, 0.012, 1.5, 0.012); }), at);
-      for (const h of [0.144, 0.524, 0.904, 1.284]) shoes(at, 0.8, h, 0, s.model('sneaker', P.shoe)); s.dark(at, 0.8, 0.3);
+      for (const h of [0.144, 0.524, 0.904, 1.284]) shoes(at, 0.8, h, 0, s.model(s.large ? 'sneakerFar' : 'sneaker', P.shoe)); s.dark(at, 0.8, 0.3);
     } else s.dummy(i % 2 ? 1 : 0, at, i % 2 ? s.pick(...SHIRTS) : s.pick(...JACKETS, hue('#a5774a')), s.pick(...CHINOS));
   };
   return { deep: D, bay, table, show };
@@ -419,7 +432,8 @@ function womens(s: Shop) {
   const bay = (at: Spot, wide: number, i: number) => {
     const w = wide - 0.06, k = i % 4;
     s.dark(at.to(0, 0, D / 2), wide, D);
-    if (k === 0) { s.put(cabinet(wide, 2.4, D, [2.02], { back: LIT, base: 0.5, drawers: rose }), at); s.rail(at.to(0, 1.9, D / 2), w, P.robe, PASTELS, { pitch: 0.1, run: 2 }); s.line(at.to(0, 2.02, 0.24), w, 0.4, (q) => s.put(P.giftBox, q.to(0, 0, 0, s.any(0.1)), s.pick(...PASTELS), hue('#e8c891'))); }
+    if (s.large && i % 5 === 4) s.stage(at, wide, rose, (q) => s.dummy(i % 2 ? 2 : 3, q, s.pick(...PASTELS), s.pick(...PASTELS)));
+    else if (k === 0) { s.put(cabinet(wide, 2.4, D, [2.02], { back: LIT, base: 0.5, drawers: rose }), at); s.rail(at.to(0, 1.9, D / 2), w, P.robe, PASTELS, { pitch: 0.1, run: 2 }); s.line(at.to(0, 2.02, 0.24), w, 0.4, (q) => s.put(P.giftBox, q.to(0, 0, 0, s.any(0.1)), s.pick(...PASTELS), hue('#e8c891'))); }
     else if (k === 1) { const y = [0.74, 1.12, 1.5, 1.88]; s.put(cabinet(wide, 2.4, 0.36, y, { back: LIT, base: 0.7, drawers: rose }), at); for (const h of [y[0], y[2], y[3]]) s.line(at.to(0, h, 0.2), w - 0.04, 0.36, (q) => s.put(P.bag, q.to(0, 0, 0, s.any(0.25)), s.pick(...LEATHERS, hue('#d98aa3')), undefined, 0.98));
       s.line(at.to(0, y[1], 0.2), w - 0.04, 0.25, (q) => { const dye = s.pick(...LEATHERS, hue('#d98aa3'), hue('#b34a68')); for (const x of [-0.05, 0.05]) s.put(P.stiletto, q.to(x, 0, 0, 0.35), dye); }); }
     else if (k === 2) { s.put(cabinet(wide, 2.4, D, [1.24], { back: LIT, base: 0.4, drawers: rose }), at); s.rail(at.to(0, 2.2, D / 2), w, P.top, PASTELS); s.rail(at.to(0, 1.1, D / 2), w, P.top, PASTELS, { size: 0.95 }); }

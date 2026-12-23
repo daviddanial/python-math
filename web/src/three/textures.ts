@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { addPatch } from './gpu';
+import { stoned } from './ground';
 
 /**
  * Loads Nano Banana-generated WebP textures from /textures/ and patches facade materials in world-space
@@ -12,11 +13,28 @@ import { addPatch } from './gpu';
 const TEX_BASE = '/textures';
 const loader = new THREE.TextureLoader();
 
+/** The building first: these pictures make it finer, so they wait until it is on the screen (Building.tsx says when). */
+let open = () => {};
+const shown = new Promise<void>((r) => { open = r; });
+export const picturesMayCome = () => open();
+
+type Slot = { map: { value: THREE.Texture | null }; ready: { value: number } };
+/** Puts a picture in its place and lets it come up softly: a wall must not jump from plain to patterned. */
+function comeUp(slot: Slot, t: THREE.Texture, draw: () => void) {
+  slot.map.value = t;
+  const t0 = performance.now(), step = () => {
+    slot.ready.value = Math.min(1, (performance.now() - t0) / 450);
+    draw();
+    if (slot.ready.value < 1) requestAnimationFrame(step);
+  };
+  step();
+}
+
 const cachedTex = new Map<string, Promise<THREE.Texture | null>>();
 function loadTex(name: string, opts?: { equirect?: boolean; repeat?: boolean }): Promise<THREE.Texture | null> {
   let p = cachedTex.get(name);
   if (!p) {
-    p = new Promise<THREE.Texture | null>((resolve) => {
+    p = shown.then(() => new Promise<THREE.Texture | null>((resolve) => {
       loader.load(
         `${TEX_BASE}/${name}`,
         (t) => {
@@ -34,33 +52,31 @@ function loadTex(name: string, opts?: { equirect?: boolean; repeat?: boolean }):
         undefined,
         () => resolve(null),
       );
-    });
+    }));
     cachedTex.set(name, p);
   }
   return p;
 }
 
-const envTexCache = { day: new WeakMap<THREE.WebGLRenderer, THREE.Texture>(), night: new WeakMap<THREE.WebGLRenderer, THREE.Texture>() };
-const envPending = { day: new WeakSet<THREE.WebGLRenderer>(), night: new WeakSet<THREE.WebGLRenderer>() };
+type Env = { texture: THREE.Texture | null; coming: Promise<THREE.Texture | null> };
+const skyEnvs = { day: new WeakMap<THREE.WebGLRenderer, Env>(), night: new WeakMap<THREE.WebGLRenderer, Env>() };
 
-/** Returns the cached Nano Banana equirectangular PMREM reflection texture if ready, otherwise triggers async load and calls onReady(). */
+/** Returns the Nano Banana sky panorama as reflections, if it is ready. Otherwise it is loaded, and everyone who asked meanwhile is told by onReady(). */
 export function loadSkyEnv(gl: THREE.WebGLRenderer, night: boolean, onReady: (env: THREE.Texture) => void): THREE.Texture | null {
-  const key = night ? 'night' : 'day';
-  const existing = envTexCache[key].get(gl);
-  if (existing) return existing;
-  if (envPending[key].has(gl)) return null;
-  envPending[key].add(gl);
-  const file = night ? 'sky_night_addis.webp' : 'sky_day_addis.webp';
-  loadTex(file, { equirect: true }).then((tex) => {
-    if (!tex) return;
-    const pm = new THREE.PMREMGenerator(gl);
-    pm.compileEquirectangularShader();
-    const env = pm.fromEquirectangular(tex).texture;
-    pm.dispose();
-    tex.dispose();
-    envTexCache[key].set(gl, env);
-    onReady(env);
-  });
+  const envs = skyEnvs[night ? 'night' : 'day'];
+  let e = envs.get(gl);
+  if (e?.texture) return e.texture;
+  if (!e) {
+    const mine: Env = { texture: null, coming: loadTex(night ? 'sky_night_addis.webp' : 'sky_day_addis.webp', { equirect: true }).then((sky) => {
+      if (!sky) return null;
+      const pm = new THREE.PMREMGenerator(gl);
+      mine.texture = pm.fromEquirectangular(sky).texture;
+      pm.dispose(); sky.dispose();
+      return mine.texture;
+    }) };
+    envs.set(gl, e = mine);
+  }
+  void e.coming.then((t) => { if (t) onReady(t); });
   return null;
 }
 
@@ -70,18 +86,9 @@ export const SHOP_ATLAS = {
   ready: { value: 0 },
 };
 
-let atlasLoading = false;
-export function ensureShopAtlas(gl: THREE.WebGLRenderer, onReady?: () => void) {
-  if (SHOP_ATLAS.ready.value > 0.5 || atlasLoading) return;
-  atlasLoading = true;
-  loadTex('shop_interior_atlas.webp').then((t) => {
-    if (!t) return;
-    t.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    SHOP_ATLAS.map.value = t;
-    SHOP_ATLAS.ready.value = 1;
-    onReady?.();
-  });
-}
+/** The 3D views that are open now. The pictures are shared: one that arrives after a change of page must be drawn in the new view. */
+const views = new Set<() => void>();
+const draw = () => views.forEach((v) => v());
 
 /** World-space triplanar texture blending for meshes with or without UVs (ACP cladding, white panels, weathered concrete). */
 export function patchWorldTex(m: THREE.Material, key: string, texUniform: { value: THREE.Texture | null }, readyUniform: { value: number }, scaleMeters: number, strength = 0.85, tint?: THREE.Color) {
@@ -93,7 +100,7 @@ export function patchWorldTex(m: THREE.Material, key: string, texUniform: { valu
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uWMap; uniform float uWReady, uWScale, uWStr; uniform vec3 uWTint; varying vec3 vWPos; varying vec3 vWNrm;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        if (uWReady > 0.5) {
+        if (uWReady > 0.0) {
           vec3 wn = abs(normalize(vWNrm));
           vec3 wp = vWPos / uWScale;
           vec3 wBlend = pow(wn, vec3(4.0));
@@ -102,7 +109,7 @@ export function patchWorldTex(m: THREE.Material, key: string, texUniform: { valu
           vec3 cy = texture2D(uWMap, wp.xz).rgb;
           vec3 cz = texture2D(uWMap, wp.xy).rgb;
           vec3 tri = (cx * wBlend.x + cy * wBlend.y + cz * wBlend.z) * uWTint;
-          diffuseColor.rgb = mix(diffuseColor.rgb, tri, uWStr);
+          diffuseColor.rgb = mix(diffuseColor.rgb, tri, uWStr * uWReady);
         }`);
   });
 }
@@ -142,7 +149,7 @@ export function patchExteriorShops(m: THREE.Material) {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uShopAtlas; uniform float uShopReady; varying vec3 vExtSP; varying vec3 vExtSN;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        if (uShopReady > 0.5 && abs(vExtSN.y) < 0.5) {
+        if (uShopReady > 0.0 && abs(vExtSN.y) < 0.5) {
           vec2 t = normalize(vec2(-vExtSN.z, vExtSN.x));
           float uRaw = dot(vExtSP.xz, t) / 5.2;
           float vRaw = (vExtSP.y - 0.3) / 3.8;
@@ -152,40 +159,32 @@ export function patchExteriorShops(m: THREE.Material) {
           vec2 cellUv = vec2(clamp(fract(uRaw), 0.02, 0.98), clamp(fract(vRaw), 0.05, 0.95));
           vec2 atlasUv = (vec2(col, row) + cellUv) / vec2(4.0, 2.0);
           vec3 shopCol = texture2D(uShopAtlas, atlasUv).rgb;
-          diffuseColor.rgb = mix(diffuseColor.rgb, shopCol * 0.92, 0.88);
+          diffuseColor.rgb = mix(diffuseColor.rgb, shopCol * 0.92, 0.88 * uShopReady);
         }`);
   });
 }
 
-const facadeTexState = {
-  acp: { map: { value: null as THREE.Texture | null }, ready: { value: 0 } },
-  aluWhite: { map: { value: null as THREE.Texture | null }, ready: { value: 0 } },
-  concrete: { map: { value: null as THREE.Texture | null }, ready: { value: 0 } },
-  loading: false,
-};
+const slot = (): Slot => ({ map: { value: null }, ready: { value: 0 } });
+const facadeTexState = { acp: slot(), aluWhite: slot(), concrete: slot(), loading: false };
 
-function ensureFacadeTexSet(gl: THREE.WebGLRenderer, onReady: () => void) {
+function loadPictures(gl: THREE.WebGLRenderer) {
   if (facadeTexState.loading) return;
   facadeTexState.loading = true;
   const maxA = Math.min(8, gl.capabilities.getMaxAnisotropy());
-  const attach = (file: string, slot: { map: { value: THREE.Texture | null }; ready: { value: number } }) => {
-    loadTex(file, { repeat: true }).then((t) => {
-      if (!t) return;
-      t.anisotropy = maxA;
-      slot.map.value = t;
-      slot.ready.value = 1;
-      onReady();
-    });
+  const attach = (file: string, to: Slot, repeat = true) => {
+    loadTex(file, { repeat }).then((t) => { if (t) { t.anisotropy = maxA; comeUp(to, t, draw); } });
   };
   attach('facade_acp_cladding.webp', facadeTexState.acp);
   attach('facade_alu_white.webp', facadeTexState.aluWhite);
   attach('facade_concrete_weathered.webp', facadeTexState.concrete);
-  ensureShopAtlas(gl, onReady);
+  attach('shop_interior_atlas.webp', SHOP_ATLAS, false);
 }
 
-/** Applies calibrated real-photo material colors + Nano Banana world-space PBR textures + glass X-bracing + shop interiors. */
-export function enhanceFacadeMaterials(materials: THREE.MeshStandardMaterial[], gl: THREE.WebGLRenderer, onUpdate: () => void) {
-  ensureFacadeTexSet(gl, onUpdate);
+/** Applies calibrated real-photo material colors + Nano Banana world-space PBR textures + glass X-bracing + shop interiors.
+ *  onUpdate: draw again, a picture has arrived. Gives back what to call when the view closes. */
+export function enhanceFacadeMaterials(materials: THREE.MeshStandardMaterial[], gl: THREE.WebGLRenderer, onUpdate: () => void): () => void {
+  views.add(onUpdate);
+  loadPictures(gl);
   for (const m of materials) {
     const n = m.name || '';
     // Deepen glass & aluminium colors to match the real Bole Medhanialem Mall photos
@@ -219,10 +218,13 @@ export function enhanceFacadeMaterials(materials: THREE.MeshStandardMaterial[], 
       m.color.set('#cdd0d2'); m.roughness = 0.34; m.metalness = 0.55;
     } else if (n === 'MAT_SOFFIT_COPPER') {
       m.color.set('#7c4d35'); m.roughness = 0.36; m.metalness = 0.45;
+    } else if (n === 'MAT_WALK_PAVING' || n === 'MAT_STAIR_STONE') {
+      stoned(m);
     } else if (n === 'MAT_SHOP_INTERIOR') {
       m.roughness = 0.65;
       patchExteriorShops(m);
     }
     m.needsUpdate = true;
   }
+  return () => { views.delete(onUpdate); };
 }

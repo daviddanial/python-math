@@ -1420,35 +1420,28 @@ def main():
     ob = g.build("SHELL_Tower_Bands", bld, C_TA, SH, weld=True)
     bevel(ob, float(T("band_bevel", 0.015)))
 
-    # ---- corner column: one row of panels round the corner + Array modifier up the full height (photo 3)
+    # ---- corner column: rows of flat panels round the corner, up the full height (photo 3). Only what can be seen is built:
+    # the panels' fronts, a grey face behind them that shows in the seams, the two sides and the top
     pw_c, ph_c = float(CC("panel_width", 0.9)), float(CC("panel_height", 0.95))
     seam, cdep = float(CC("seam", 0.015)), float(CC("depth", 0.35))
-    z0c = 0.0 if CC("from_ground", True) else z_base
-    g = Geo()
-    path = loop.path(-col_ret, col_fw)
-    cuts = divide(0.0, length(path), pw_c)
-    for i in range(len(cuts) - 1):
-        O, U, N, L = chord(path, cuts[i], cuts[i + 1])
-        g.box(O, U, N, seam / 2, L - seam / 2, 0.0, cdep, z0c, z0c + ph_c - seam, mat["white"])
-    ob = g.build("SHELL_Tower_CornerColumn", bld, C_TA, SH, weld=True)
-    arr = ob.modifiers.new("Array", "ARRAY")
-    arr.use_relative_offset, arr.use_constant_offset = False, True
-    arr.constant_offset_displace = (0, 0, ph_c)
-    arr.count = int(math.ceil((z_top + 1.0 - z0c) / ph_c))
-    bevel(ob, 0.006)
+
+    def panel_column(name, s0, s1, z0):
+        g, path = Geo(), loop.path(s0, s1)
+        pts = [point_at(path, c)[0] for c in divide(0.0, length(path), pw_c)]
+        nrm, rows = miter_normals(pts), int(math.ceil((z_top + 1.0 - z0) / ph_c))
+        z1, front = z0 + rows * ph_c - seam, offset(pts, nrm, cdep)
+        g.strip_v(pts, nrm, cdep - 0.03, z0, z1, mat["clad"])
+        for i in range(len(front) - 1):
+            O, U, N, L = frame(front[i], front[i + 1])
+            for r in range(rows):
+                g.quad(O, U, N, seam / 2, L - seam / 2, 0.0, z0 + r * ph_c, z0 + (r + 1) * ph_c - seam, mat["white"])
+        for p, q in ((pts[0], front[0]), (front[-1], pts[-1])):
+            g.face([(*p, z0), (*q, z0), (*q, z1), (*p, z1)], mat["white"])
+        g.strip_h(pts, nrm, 0.0, cdep, z1, mat["white"])
+        g.build(name, bld, C_TA, SH)
+    panel_column("SHELL_Tower_CornerColumn", -col_ret, col_fw, 0.0 if CC("from_ground", True) else z_base)
     if back_run:   # its mirror image at the back-left corner, standing on the podium roof
-        g = Geo()
-        path = loop.path(b1 - col_fw, b1 + col_ret)
-        cuts = divide(0.0, length(path), pw_c)
-        for i in range(len(cuts) - 1):
-            O, U, N, L = chord(path, cuts[i], cuts[i + 1])
-            g.box(O, U, N, seam / 2, L - seam / 2, 0.0, cdep, z_base, z_base + ph_c - seam, mat["white"])
-        ob = g.build("SHELL_Tower_CornerColumn_Back", bld, C_TA, SH, weld=True)
-        arr = ob.modifiers.new("Array", "ARRAY")
-        arr.use_relative_offset, arr.use_constant_offset = False, True
-        arr.constant_offset_displace = (0, 0, ph_c)
-        arr.count = int(math.ceil((z_top + 1.0 - z_base) / ph_c))
-        bevel(ob, 0.006)
+        panel_column("SHELL_Tower_CornerColumn_Back", b1 - col_fw, b1 + col_ret, z_base)
 
     # ---- light grey panel cladding on the right side with punched windows, a row per floor (owner photos
     # 2026-12-21, seen from the roundabout side); an optional full-height glass slot (cladding_slot_width > 0)

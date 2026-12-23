@@ -13,6 +13,9 @@
 #   lower-floors [--apply] [--end-leases]
 #                      join shops and add the underground as projects/<name>/lower_floors.csv says (dry run unless --apply;
 #                      --end-leases: only test data in the app, so end the leases on the units that are joined)
+#   shops [--demo|FILE.csv] [--apply]
+#                      the kind of business in each unit, for the 3D person view (dry run unless --apply). Default file:
+#                      projects/<name>/shops.csv (columns unit,shop_type; scripts/import_shops.py lists the kinds)
 #   model              3D model: with Blender -> build from projects/<name>/rough_spec*.yaml + the units in the database;
 #                      without Blender -> publish the ready-made projects/<name>/3d/<code>_demo.glb (demo units only)
 #   check              smoke tests + "is this property really there" checks; prints the URL and login
@@ -20,7 +23,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 NAME="${1:-}"; CMD="${2:-}"
-[ -n "$NAME" ] && [ -n "$CMD" ] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ -n "$NAME" ] && [ -n "$CMD" ] || { awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 2; }
 shift 2
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "ERROR: project name must be lowercase letters/digits (got '$NAME')" >&2; exit 2; }
 P="projects/$NAME"
@@ -79,6 +82,21 @@ cmd_lower_floors() {
   say "lower floors from $csv $(case " $* " in *" --apply "*) ;; *) echo '(dry run)' ;; esac)"
   TOKEN=$(login); export TOKEN API_URL BUILDING="$BUILDING_CODE"
   python3 scripts/join_units.py "$csv" "$@"
+}
+
+cmd_shops() {
+  load
+  local csv="" apply=""
+  for a in "$@"; do case "$a" in
+    --demo) csv="$P/shops.DEMO.csv"; echo "NOTE: the DEMO kinds of business are INVENTED (for testing only). Your own list: $P/shops.csv" ;;
+    --apply) apply=--apply ;;
+    *) csv="$a" ;;
+  esac; done
+  [ -n "$csv" ] || csv="$P/shops.csv"
+  [ -f "$csv" ] || die "$csv not found. Write it with the columns unit,shop_type (see $P/shops.DEMO.csv), or use --demo to test"
+  say "kinds of business from $csv ${apply:-(dry run)}"
+  TOKEN=$(login); export TOKEN API_URL BUILDING="$BUILDING_CODE"
+  python3 scripts/import_shops.py "$csv" $apply
 }
 
 have_blender() {
@@ -154,6 +172,7 @@ case "$CMD" in
   up)     cmd_up ;;
   units)  cmd_units "$@" ;;
   lower-floors) cmd_lower_floors "$@" ;;
+  shops)  cmd_shops "$@" ;;
   model)  cmd_model "$@" ;;
   check)  cmd_check ;;
   all)
@@ -165,5 +184,5 @@ case "$CMD" in
   down)   load; compose down ;;
   reset)  [ "${1:-}" = --yes ] || die "this DELETES $NAME's database. Run: scripts/project.sh $NAME reset --yes"
           load; compose down -v; echo "deleted. $P/.env kept; start again with: scripts/project.sh $NAME all ..." ;;
-  *) die "unknown command '$CMD' (env | up | units | lower-floors | model | check | all | status | logs | down | reset)" ;;
+  *) die "unknown command '$CMD' (env | up | units | lower-floors | shops | model | check | all | status | logs | down | reset)" ;;
 esac

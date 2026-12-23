@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, setToken } from '../lib/api';
+import { firstCompany } from '../lib/first';
 import type { Branding } from '../lib/types';
 import { ErrorBox, Field, ModelBoundary } from '../ui';
 
@@ -10,14 +11,15 @@ const thrifty = () => { const c = (navigator as unknown as { connection?: { save
 
 /** Building photos (up to 3, set by the admin in Settings) cross-fade every 8 s; the Medhanialem login also plays the
  *  two building clips after them (they advance when they end). Each picture or clip is downloaded when its turn comes, not
- *  before. With "reduce motion" or a slow line the clips are stills. */
-export function Slideshow({ branding, className = '' }: { branding: Branding | null; className?: string }) {
+ *  before. With "reduce motion" or a slow line the clips are stills, and so they are while `hold` is on: something that
+ *  matters more needs the line first (the 3D building). */
+export function Slideshow({ branding, className = '', hold = false }: { branding: Branding | null; className?: string; hold?: boolean }) {
   const photos = branding?.photos ?? [];
   const videos = /medhanialem/i.test(branding?.company.name ?? '') ? ['/videos/medhanialem-1', '/videos/medhanialem-2'] : [];
   const total = photos.length + videos.length;
   const [i, setI] = useState(0);
   const [calm] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const [stills] = useState(() => calm || thrifty());
+  const [quiet] = useState(() => calm || thrifty()), stills = quiet || hold;
   const vids = useRef<(HTMLVideoElement | null)[]>([]);
   const isVideo = i >= photos.length && !stills;
   const [wanted, setWanted] = useState<Set<number>>(() => new Set([0]));   // slides downloaded so far: the one shown and, a little later, the next
@@ -38,7 +40,7 @@ export function Slideshow({ branding, className = '' }: { branding: Branding | n
       if (i === photos.length + k) { try { v.currentTime = 0; v.play().catch(() => {}); } catch { /* ignore */ } }
       else v.pause();
     });
-  }, [i, photos.length, wanted]);
+  }, [i, photos.length, wanted, stills]);
   const cur = photos[i];
   return (
     <div className={`slides ${total ? '' : 'empty'} ${className}`} aria-roledescription="carousel">
@@ -62,6 +64,8 @@ export function Slideshow({ branding, className = '' }: { branding: Branding | n
   );
 }
 
+function Then({ go }: { go: () => void }) { useEffect(go, [go]); return null; }
+
 /** Login: photo slideshow on the left, live 3D building on the right (drag / zoom), glass card at the bottom. */
 export function Login({ onDone }: { onDone: () => void }) {
   const [username, setUsername] = useState('');
@@ -69,7 +73,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [branding, setBranding] = useState<Branding | null>(null);
   useEffect(() => {
-    api<Branding>('/public/branding').then((b) => { setBranding(b); document.title = `${b.company.name} — sign in`; }).catch(() => {});
+    void firstCompany().then((b) => { if (b) { setBranding(b); document.title = `${b.company.name} — sign in`; } });
   }, []);
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -80,22 +84,15 @@ export function Login({ onDone }: { onDone: () => void }) {
     } catch (err) { setError((err as Error).message); }
   }
   const model = branding?.model ?? null;
-  const [idle, setIdle] = useState(false);   // the form and the first picture come first, then the 3D
-  useEffect(() => {
-    if (!model) return;
-    const go = () => setIdle(true);
-    if (typeof requestIdleCallback !== 'function') { const t = setTimeout(go, 400); return () => clearTimeout(t); }
-    const id = requestIdleCallback(go, { timeout: 1500 });
-    return () => cancelIdleCallback(id);
-  }, [!model]);
+  const [shown, setShown] = useState(false), done = useCallback(() => setShown(true), []);   // the building is on the screen, or will not be: now the clips may have the line
   return (
     <div className="login-page login-split">
       <div className="login-left">
-        <Slideshow branding={branding} />
+        <Slideshow branding={branding} hold={!!model && !shown} />
       </div>
       <div className="login-right">
         {/* a missing model or a device without 3D must never keep anyone from signing in */}
-        {model && idle && <ModelBoundary fallback={<></>}><Suspense fallback={null}><LoginScene url={model.url} /></Suspense></ModelBoundary>}
+        {model && <ModelBoundary fallback={<Then go={done} />}><Suspense fallback={null}><LoginScene url={model.url} onShown={done} /></Suspense></ModelBoundary>}
         <form className="login glass" onSubmit={submit}>
           <h2>Sign in</h2>
           <p className="muted" style={{ margin: 0 }}>Sign in to manage the property</p>

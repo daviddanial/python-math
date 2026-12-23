@@ -253,6 +253,13 @@ export function sight(g: Grid, c: number, yaw: number, max = 30) {
   return max;
 }
 
+/** Walls on nearly every side: a room, a corridor, the hall. On the street, a gallery or a terrace the view is open. */
+export function indoors(g: Grid, c: number) {
+  let shut = 0;
+  for (let k = 0; k < 8; k++) if (sight(g, c, (k * Math.PI) / 4, 45) < 45) shut++;
+  return shut >= 7;
+}
+
 class Heap {
   private i: number[] = []; private f: number[] = [];
   get size() { return this.i.length; }

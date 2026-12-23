@@ -701,6 +701,7 @@ def cmd_build(a):
         "unit_height_m": float(spec.get("unit_height_m", 3.0)), "floors": floors, "facade_photos": photos,
         "shell_segments": segments, "roofs": roofs, **({"stairs": stairs} if stairs else {}),
         **({"left_out": sorted(str(u) for u in spec["left_out"])} if spec.get("left_out") else {}),
+        **({"place": {k: float(v) for k, v in spec["place"].items()}} if spec.get("place") else {}),   # where it stands: the sun in the 3D view
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(layout, indent=1), encoding="utf-8")

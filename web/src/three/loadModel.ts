@@ -3,6 +3,7 @@ import { Loader, type WebGLRenderer } from 'three';
 import { useLoader, useThree } from '@react-three/fiber';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { takeEarly } from '../lib/first';
 
 /**
  * Loads a .glb once per address (shared by the login page and the dashboard) and says how much has arrived.
@@ -27,7 +28,7 @@ export function useModelProgress(url: string | null | undefined): number | null 
 }
 
 async function download(url: string): Promise<ArrayBuffer> {
-  const res = await fetch(url);
+  const res = await takeEarly(url) ?? await fetch(url);   // it may be on its way already (lib/first.ts)
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   if (!res.body) return res.arrayBuffer();
   const reader = res.body.getReader(), parts: Uint8Array[] = [];

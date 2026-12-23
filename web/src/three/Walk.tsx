@@ -3,10 +3,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useBounds } from '@react-three/drei';
 import { patchGround } from './ground';
-import { receiveAir } from './light';
+import { lookOut, receiveAir } from './light';
 import { isShown } from './model';
 import type { Side, SolidAt, Stair } from './rooms';
-import { EYE, STEP, buildGrid, cellAt, centre, comeIn, flood, furnish, landing, nearest, route, shopAhead, sight, solids, standAt, type DoorAt, type Grid, type WalkWays } from './walkmap';
+import { EYE, STEP, buildGrid, cellAt, centre, comeIn, flood, furnish, indoors, landing, nearest, route, shopAhead, sight, solids, standAt, type DoorAt, type Grid, type WalkWays } from './walkmap';
 
 /**
  * Walk mode: a visit at eye level, for anyone who wants to see the building as a person would.
@@ -49,7 +49,7 @@ interface Ride { stair: Stair; up: boolean; path: THREE.Vector3[]; far: number[]
 const turnTo = (from: number, to: number) => { let d = to - from; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
 /** Where the visit starts: on the street, 6 m out from the main door, looking at it. */
-function doorstep(root: THREE.Object3D, camera: THREE.Camera) {
+export function doorstep(root: THREE.Object3D, camera: THREE.Camera) {
   let steps: THREE.Object3D | null = null, alley: THREE.Object3D | null = null;
   root.traverse((o) => {
     if (!steps && /Entrance_Steps/.test(o.name)) steps = o;
@@ -80,7 +80,7 @@ export function WalkController({ root, floors, stairs, req, rooms, onAt }: {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const gl = useThree((s) => s.gl), invalidate = useThree((s) => s.invalidate);   // the 3D draws only on request (three/Stage.tsx)
   const grids = useRef(new Map<string, Grid>());
-  const st = useRef({ key: '', x: 0, z: 0, h: 0, y: 0, yaw: 0, pitch: 0.1, path: null as [number, number][] | null, goal: -1, dragging: false, open: null as string | null, cell: -1, told: '', fresh: null as { unit: string; door: DoorAt } | null, face: null as number | null, solid: null as SolidAt | null, trip: null as Trip | null, ride: null as Ride | null, calm: { x: 0, z: 0, yaw: 0, since: 0, seen: false } });
+  const st = useRef({ key: '', x: 0, z: 0, h: 0, y: 0, yaw: 0, pitch: 0.1, path: null as [number, number][] | null, goal: -1, dragging: false, open: null as string | null, cell: -1, told: '', seen: -1, room: 0, light: -1, fresh: null as { unit: string; door: DoorAt } | null, face: null as number | null, solid: null as SolidAt | null, trip: null as Trip | null, ride: null as Ride | null, calm: { x: 0, z: 0, yaw: 0, since: 0, seen: false } });
   const latest = useRef(rooms);
   latest.current = rooms;
   const keys = useRef(new Set<string>());
@@ -295,7 +295,7 @@ export function WalkController({ root, floors, stairs, req, rooms, onAt }: {
     const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, near: camera.near, far: camera.far };
     camera.near = 0.05; camera.far = 3000; camera.updateProjectionMatrix();
     return () => {
-      st.current.open = null; latest.current.open(null, () => {});
+      st.current.open = null; latest.current.open(null, () => {}); lookOut(gl, 0);
       camera.position.copy(saved.p); camera.quaternion.copy(saved.q);
       camera.fov = saved.fov; camera.near = saved.near; camera.far = saved.far; camera.updateProjectionMatrix();
       invalidate();
@@ -498,12 +498,18 @@ export function WalkController({ root, floors, stairs, req, rooms, onAt }: {
     }
     if (s.face !== null) { const by = turnTo(s.yaw, s.face); s.yaw += by * Math.min(1, dt * 3); s.pitch += (0 - s.pitch) * Math.min(1, dt * 3); if (Math.abs(by) < 0.01) s.face = null; }
     s.y += (s.h + EYE - s.y) * Math.min(1, dt * 8);   // up and down steps smoothly
-    if (!s.ride) watch(g);
+    if (!s.ride) {
+      watch(g);
+      if (s.cell !== s.seen && s.cell >= 0) { s.seen = s.cell; s.room = g.unit[s.cell] >= 0 || indoors(g, s.cell) ? 1 : 0; if (s.light < 0) s.light = s.room; }
+    }
+    const used = Math.abs(s.room - s.light) < 0.02;   // the eyes get used to a room, and to daylight again: in a second, also where pictures come slowly
+    s.light = used ? s.room : s.room + (s.light - s.room) * Math.exp(-4 * Math.min(delta, 0.5));
+    lookOut(gl, Math.max(0, s.light));
     const fov = camera.aspect < 1 ? 76 : 62;
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
     camera.position.set(s.x, s.y, s.z);
     camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
-    if (k.size || s.path || s.ride || s.face !== null || Math.abs(s.h + EYE - s.y) > 0.002) invalidate();   // still going: one more picture
+    if (k.size || s.path || s.ride || s.face !== null || !used || Math.abs(s.h + EYE - s.y) > 0.002) invalidate();   // still going: one more picture
   });
 
   return <><primitive object={ring} /><primitive object={ground} /></>;

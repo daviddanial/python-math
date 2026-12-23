@@ -134,6 +134,7 @@ Example: `projects/medhanialem/rough_spec.draft.yaml` (5-level mall + 6 tower fl
 | `use: bank` | per unit | how the front looks and what the person view shows as long as nobody has chosen the kind in the app (short names: `web/src/three/shopKinds.ts`) |
 | `split_like: "2"` | per floor | the same walls as that floor. The units take its places in the order of the list: front row left to right, then the back row. Both floors need the same number of units |
 | `key: "b1"` | per floor | a floor under the ground (`b1`, `b2` …): it gets a negative height by itself. The street side (sunken walk, stairs from the pavement) is in `facade_spec.yaml` `underground:` |
+| `place: {lat, lon, utc_offset, front_bearing_deg}` | top level | where the building stands and which way its front faces (degrees from north, clockwise; 90 = east). The 3D's clock puts the sun where it really is (`docs/3D_VIEW.md`) |
 | `draft_revision: N` | top level | in a project's `rough_spec.draft.yaml`: raise it when the draft changes, so `scripts/project.sh <name> model` makes `rough_spec.yaml` from the draft again (old one kept as `.bak`) |
 
 Each unit row is spread over the length that is really inside the (curved, set-back) outline, so end units are not pushed off the curve.

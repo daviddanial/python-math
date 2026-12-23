@@ -114,8 +114,15 @@ const hung = (long: number, deep: number, sleeve: number, more?: (m: Mold) => vo
   if (sleeve) m.tube([[0, -0.125, deep * 0.84], [0.004, -0.26, deep * 1.05], [0.002, -sleeve * 0.68, deep * 1.08], [-0.002, -sleeve, deep * 1.0]], [0.036, 0.043, 0.036, 0.029], 7, true);
   more?.(m);
 });
+/** The same with a third of the corners, for halls with hundreds of them. */
+const plainHung = (long: number, deep: number, sleeve: number) => once((m) => {
+  m.use(STEEL).tube([[0, 0.012, 0], [0, -0.05, 0]], 0.003, 3);
+  m.use(CLOTH).sew([[-long, 0.032, deep * 0.97], [-long * 0.45, 0.035, deep * 0.9], [-0.2, 0.034, deep], [-0.13, 0.028, deep * 0.9], [-0.05, 0.016, 0.06]], 6);
+  if (sleeve) m.tube([[0, -0.125, deep * 0.86], [0.003, -sleeve * 0.5, deep * 1.07], [-0.002, -sleeve, deep * 1.0]], [0.038, 0.041, 0.03], 5);
+});
 export const jacket = hung(0.78, 0.23, 0.68, (m) => { m.use(CLOTH2).box(0, -0.075, 0.03, 0.036, 0.05, 0.07, 0.012); }), shirt = hung(0.74, 0.215, 0.34, (m) => { m.use(CLOTH2).box(0, -0.085, 0.02, 0.034, 0.045, 0.07, 0.012); });
 export const robe = hung(1.12, 0.22, 0.56), top = hung(0.6, 0.18, 0);
+export const PLAIN = new Map<unknown, () => Mold>([[jacket, plainHung(0.78, 0.23, 0.68)], [shirt, plainHung(0.74, 0.215, 0.34)], [robe, plainHung(1.12, 0.22, 0.56)], [top, plainHung(0.6, 0.18, 0)]]);
 export const trousers = once((m) => { m.use(STEEL).tube([[0, 0.004, 0.014], [0, 0.016, 0], [0, 0.004, -0.012], [0, -0.08, 0]], 0.003, 4); m.use(CLOTH).sew([[-0.66, 0.022, 0.125], [-0.4, 0.024, 0.135], [-0.12, 0.022, 0.155], [-0.085, 0.012, 0.155]], 8); });
 export const folded = once((m) => { m.use(CLOTH).box(0, 0, 0, 0.27, 0.036, 0.31, 0.017); });
 export const shoe = once((m) => {   // toe to +z

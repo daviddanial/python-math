@@ -44,6 +44,38 @@ export const dugAlong = (z: number): [from: number, to: number][] => rings.flatM
   return Array.from({ length: xs.length >> 1 }, (_, i): [number, number] => [xs[i * 2], xs[i * 2 + 1]]);
 });
 
+/** What the ground is made of, drawn by the shader (no picture to download): square paving stones with joints, asphalt or
+ *  earth with a fine grain and faint larger patches. Where a stone is smaller than a dot on the screen only its average shows. */
+const MADE_OF = {
+  paving: `vec2 q = vGround / 0.5, w = fwidth(q) + 1e-4, d = 0.5 - abs(fract(q) - 0.5);
+    float seen = 1.0 - smoothstep(0.2, 0.6, max(w.x, w.y)), joint = 1.0 - min(smoothstep(0.015, 0.03 + w.x, d.x), smoothstep(0.015, 0.03 + w.y, d.y));
+    diffuseColor.rgb *= (1.0 - 0.05 * (1.0 - seen)) * (1.0 + seen * (0.09 * (groundHash(floor(q)) - 0.5) - 0.26 * joint));
+    diffuseColor.rgb *= 0.965 + 0.07 * groundNoise(vGround * 0.23);`,
+  rough: `vec2 q = vGround * 16.0; float seen = 1.0 - smoothstep(0.4, 1.2, max(fwidth(q).x, fwidth(q).y));
+    diffuseColor.rgb *= 1.0 + seen * 0.16 * (groundHash(floor(q)) - 0.5);
+    diffuseColor.rgb *= 0.9 + 0.13 * groundNoise(vGround * 0.16) + 0.07 * groundNoise(vGround * 0.9);`,
+};
+const NOISE = `float groundHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  float groundNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(groundHash(i), groundHash(i + vec2(1.0, 0.0)), f.x), mix(groundHash(i + vec2(0.0, 1.0)), groundHash(i + 1.0), f.x), f.y); }`;
+export function paved(m: THREE.Material, of: keyof typeof MADE_OF) {   // after patchGround: it reads vGround
+  addPatch(m, `made-of-${of}`, (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n{ ${MADE_OF[of]} }`)
+      .replace('void main() {', `${NOISE} void main() {`);
+  });
+}
+
+/** The same paving stones on the upper sides of a part of the building (the sunken walk, its stairs and little bridges). */
+export function stoned(m: THREE.Material) {
+  addPatch(m, 'stoned', (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround; varying float vUpward;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz; vUpward = (modelMatrix * vec4(objectNormal, 0.0)).y;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround; varying float vUpward;')
+      .replace('#include <color_fragment>', `#include <color_fragment>\nif (vUpward > 0.7) { ${MADE_OF.paving} }`)
+      .replace('void main() {', `${NOISE} void main() {`);
+  });
+}
+
 /** A ground that is not drawn where it is dug away. */
 export function patchGround(m: THREE.Material) {
   addPatch(m, 'hole', (s) => {

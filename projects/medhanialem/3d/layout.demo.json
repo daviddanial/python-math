@@ -56581,5 +56581,11 @@
    "turns": false,
    "unit": "G12"
   }
- ]
+ ],
+ "place": {
+  "lat": 8.9972,
+  "lon": 38.7862,
+  "utc_offset": 3.0,
+  "front_bearing_deg": 105.8
+ }
 }

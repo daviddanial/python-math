@@ -394,7 +394,7 @@ def build_stairs(layout, flr, coll, I, st, mat, props):
     X = I.sub("stairs")
     rmax, rh = float(X("riser_max", 0.175)), float(X("railing_height", 1.0))
     dark = bpy.data.materials.get("MAT_GRANITE_BLACK") or material("MAT_GRANITE_BLACK", "#16171a", 0.0, 0.16)
-    light = material("MAT_STAIR_STONE", "#8d8982", 0.0, 0.55)
+    light = material("MAT_STAIR_STONE", "#a3a099", 0.0, 0.55)
     nose_d, nose_l = material("MAT_STAIR_EDGE", "#8a8c8e", 0.6, 0.4), material("MAT_STAIR_NOSE", "#33322f", 0.0, 0.7)
     D = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "back": (0.0, 1.0), "front": (0.0, -1.0)}
     elev = {f["key"]: float(f["elevation_m"]) for f in layout["floors"]}

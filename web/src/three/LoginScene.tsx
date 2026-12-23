@@ -66,7 +66,7 @@ function OneTurn({ on, onDone }: { on: boolean; onDone: () => void }) {
 }
 
 /** The login's live 3D building (lazy-loaded so the sign-in form paints before three.js arrives). */
-export default function LoginScene({ url }: { url: string }) {
+export default function LoginScene({ url, onShown }: { url: string; onShown?: () => void }) {
   const [box, setBox] = useState<THREE.Box3 | null>(null), loaded = !!box;
   const [turning, setTurning] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [showStatus, setShowStatus] = useState<Record<string, DisplayStatus>>({});
@@ -74,7 +74,7 @@ export default function LoginScene({ url }: { url: string }) {
     <div className="login-3d" aria-label="3D building preview">
       <Stage position={[40, 40, 120]} fov={32} far={2000}>
         <Lights />
-        <Building url={url} status={showStatus} palette={SHOWCASE} selected={null} cutawayAbove={null} hideShell={false} onPick={() => {}} look="soft"
+        <Building url={url} status={showStatus} palette={SHOWCASE} selected={null} cutawayAbove={null} hideShell={false} onPick={() => {}} look="soft" onShown={onShown}
           onInfo={(i) => {
             if (i.modelUnits.length) {
               setBox(i.above);

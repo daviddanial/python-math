@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useBounds } from '@react-three/drei';
 import { createPortal, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { mergeStatic } from './batch';
 import { floorOrder } from './floors';
-import { digOut, patchGround } from './ground';
+import { digOut, patchGround, paved } from './ground';
 import { Labels, thickEdges, type Label } from './labels';
 import { notInRoom, receiveAir, rigOf } from './light';
 import { modelShown, useModel } from './loadModel';
@@ -12,10 +13,12 @@ import { buildingModel, isShown, resolvePick, type BuildingModel, type Pick } fr
 import type { Fit, Side } from './rooms';
 import { exampleKind, isShopKind, type ShopKind } from './shopKinds';
 import { NIGHT, NIGHT_BG, applyNight, patchLitWindows, reflections, patchPanes } from './Night';
-import { enhanceFacadeMaterials } from './textures';
-import { WalkController, type WalkFloor, type WalkRequest, type WalkRooms } from './Walk';
+import type { Place } from './sun';
+import { enhanceFacadeMaterials, picturesMayCome } from './textures';
+import { growTrees } from './town';
+import { WalkController, doorstep, type WalkFloor, type WalkRequest, type WalkRooms } from './Walk';
 
-export type CameraPreset = 'hero' | 'entrance' | 'tower' | 'top';
+export type CameraPreset = 'hero' | 'entrance' | 'corner' | 'tower' | 'top';
 export interface CameraPresetReq { id: CameraPreset; seq: number }
 
 export type { Pick } from './model';
@@ -132,7 +135,7 @@ function useReady(object: THREE.Object3D, onReady?: () => void) {
 
 export function Building({ url, status, selected, cutawayAbove, hideShell, onPick, onInfo, palette = STATUS_COLORS,
   links = NO_LINKS, shapes = NO_SHAPES, draft = null, onFloorPoint, onFloorPointerDown, onFloorPointerMove, onFloorPointerUp, look = 'soft', planFloor = null,
-  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover, kinds = NO_KINDS, nightFactor, cameraPreset = null }: {
+  labels = false, floorNames = {}, marks, walk = null, onWalk, onSides, onHover, onShown, kinds = NO_KINDS, nightFactor, cameraPreset = null }: {
   look?: Look;
   nightFactor?: number;          // optional continuous dusk/night factor (0 = day .. 1 = night) driven by time-of-day slider
   cameraPreset?: CameraPresetReq | null; // one-click smooth camera preset (Hero, Entrance, Tower, Top)
@@ -140,6 +143,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   onWalk?: (floorKey: string, unit: string | null, open: string | null, example: ShopKind | null) => void; // the floor the walk is on, the unit one is in, the one that is open (in front of one, or the same) and what that is shown as while nobody has said more
   kinds?: Record<string, ShopKind>; // the business in a unit, seen when one stands in front of it; not in here = an example (three/shopKinds.ts)
   onSides?: (sides: Side[]) => void; // the chosen unit can be seen in person from here (its doors, inside), the best place first
+  onShown?: () => void;          // the building is on the screen: what only makes it better may come now (clips, surroundings)
   onHover?: (h: Hover | null) => void; // the unit under the mouse (computers only); without it nothing lights up
   planFloor?: string | null;     // drawing: look straight down on this floor, with a 1 m grid
   links?: MapLink[];             // model piece → another unit (merged) or hidden
@@ -159,7 +163,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   cutawayAbove: string | null;   // hide floors above this floor key (null = show all)
   hideShell: boolean;            // hide facade/roof so interior units are visible
   onPick: (p: Pick | null) => void;
-  onInfo?: (info: { geometrySource: string; modelUnits: string[]; hasFacade: boolean; above: THREE.Box3 }) => void; // "rough" = no-AutoCAD approximate layout (cad/rough_to_layout.py); above = the building without what is under the street
+  onInfo?: (info: { geometrySource: string; modelUnits: string[]; hasFacade: boolean; above: THREE.Box3; place: Partial<Place> }) => void; // "rough" = no-AutoCAD approximate layout (cad/rough_to_layout.py); above = the building without what is under the street
 }) {
   const walking = !!walk;
   const nf = nightFactor ?? (look === 'night' ? 1 : 0);
@@ -175,7 +179,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   /** The unit a model piece shows: its own number, the unit it was linked to, or null = hidden. */
   const shownAs = (piece: string) => { const l = linkOf.get(base(piece)); return l ? (l.hidden ? null : l.unitNumber) : base(piece); };
 
-  useEffect(() => { onInfo?.({ geometrySource: model.geometrySource, modelUnits: [...model.pieces.keys()].filter((p) => !model.partOf.has(p)), hasFacade: model.hasFacade, above: model.above }); }, [model]);
+  useEffect(() => { onInfo?.({ geometrySource: model.geometrySource, modelUnits: [...model.pieces.keys()].filter((p) => !model.partOf.has(p)), hasFacade: model.hasFacade, above: model.above, place: model.place }); }, [model]);
   useLayoutEffect(() => { digOut(model.opening); invalidate(); return () => digOut([]); }, [model, invalidate]);   // the street has a hole where the underground floor lies open
 
   useLayoutEffect(() => {   // once per view: what the materials can do beyond three.js + Nano Banana world-space PBR textures
@@ -185,10 +189,10 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
       if (m.transparent) m.forceSinglePass = true;   // panes are thin: one draw, not back and front apart
       if (m.map) m.map.anisotropy = gl.capabilities.getMaxAnisotropy();   // facade photos stay sharp at a flat angle
     }
-    enhanceFacadeMaterials(mats, gl, () => invalidate());
+    const leave = enhanceFacadeMaterials(mats, gl, () => invalidate());
     // night: offices lit here and there behind the tower glass and in the punched windows (three/Night.tsx)
     for (const { object } of model.facade) { const m = object.material as THREE.MeshStandardMaterial; if (/^MAT_(CW_INTERIOR|WINDOW_GLASS)/.test(m.name)) patchLitWindows(m, 'tower'); if (/^MAT_(CW|TIP|CROWN|GLAZED|WINDOW)_(GLASS|SPANDREL)/.test(m.name)) patchPanes(m); }
-    return () => model.release();
+    return () => { leave(); model.release(); };
   }, [model, gl]);
 
   useLayoutEffect(() => {   // night: lamps, lit shops and sign boards (still blank), night reflections; day puts everything back
@@ -374,12 +378,16 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   }, [!onHover, walking, drawing, model, scene, gl, camera, invalidate]);
 
   // ---------- camera
+  const bounds = useBounds();
+  const mine = () => { bounds?.refresh(model.above); };   // ends a fit that is still running: it would take the camera back from the plan, a floor, a view or the walk
+  useLayoutEffect(() => { if (walking) mine(); }, [walking]);
   useEffect(() => { // flat plan: camera straight above the floor, no rotating (pan and zoom still work)
     const f = planFloor ? model.floors.get(planFloor) : null;
     if (!controls) return;
     if (!f) { controls.enableRotate = true; return; }
     const box = f.box.clone().applyMatrix4(f.obj.matrixWorld), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
     const span = Math.max(size.x, size.z);
+    mine(); fly.current = null;
     camera.position.set(c.x, box.max.y + span * 1.15 + 5, c.z + 0.01);
     controls.target.set(c.x, box.min.y, c.z);
     controls.enableRotate = false;
@@ -410,7 +418,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     const elev = THREE.MathUtils.degToRad(cutawayAbove ? 52 : 24);
     const dist = (r * 1.05) / Math.sin(across() / 2);
     const p1 = c.clone().add(new THREE.Vector3(dir.x * Math.cos(elev), Math.sin(elev), dir.z * Math.cos(elev)).multiplyScalar(dist));
-    fly.current = { p0: camera.position.clone(), p1, c0: controls.target.clone(), c1: c, start: performance.now() };
+    mine(); fly.current = { p0: camera.position.clone(), p1, c0: controls.target.clone(), c1: c, start: performance.now() };
     invalidate();
   }, [cutawayAbove]);
   useEffect(() => {
@@ -424,16 +432,20 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
     if (cameraPreset.id === 'hero') {
       const elev = THREE.MathUtils.degToRad(24), az = THREE.MathUtils.degToRad(38);
       pos.set(c.x + Math.sin(az) * Math.cos(elev) * distFit, c.y + Math.sin(elev) * distFit, c.z + Math.cos(az) * Math.cos(elev) * distFit);
-    } else if (cameraPreset.id === 'entrance') {
-      target.set(b.min.x + size.x * 0.25, b.min.y + 4.5, b.max.z - size.z * 0.15);
-      pos.set(target.x + 8, b.min.y + 7.5, b.max.z + 28);
+    } else if (cameraPreset.id === 'entrance') {   // from the pavement across the street, a little to the side of the main door
+      const d = doorstep(model.scene, camera), ox = Math.sin(d.yaw), oz = Math.cos(d.yaw);
+      target.set(d.x - 6 * ox + 2.5 * oz, b.min.y + 4.2, d.z - 6 * oz - 2.5 * ox);
+      pos.set(d.x + 9 * ox + 8 * oz, b.min.y + 3.4, d.z + 9 * oz - 8 * ox);
+    } else if (cameraPreset.id === 'corner') {   // the end of the building at the roundabout
+      target.set(b.max.x - size.x * 0.12, b.min.y + 9, b.max.z - size.z * 0.42);
+      pos.set(b.max.x + 14, b.min.y + 11, b.max.z + 24);
     } else if (cameraPreset.id === 'tower') {
       target.set(b.min.x + size.x * 0.16, b.min.y + size.y * 0.62, c.z);
       pos.set(target.x - size.x * 0.24, b.min.y + size.y * 0.42, b.max.z + size.z * 1.45);
     } else if (cameraPreset.id === 'top') {
       pos.set(c.x, b.max.y + Math.max(size.x, size.z) * 1.32, c.z + 0.05);
     }
-    fly.current = { p0: camera.position.clone(), p1: pos, c0: controls.target.clone(), c1: target, start: performance.now() };
+    mine(); fly.current = { p0: camera.position.clone(), p1: pos, c0: controls.target.clone(), c1: target, start: performance.now() };
     invalidate();
   }, [cameraPreset?.seq]);
   useFrame(() => {
@@ -505,7 +517,7 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
   const walkFloors = useMemo<WalkFloor[]>(() => [...model.floors.values()].map(({ key, obj, slabTop }) => ({ key, obj, slabTop })), [model]);
 
   useLayoutEffect(() => { const s = rigOf(stage)?.sun.shadow; if (s) s.needsUpdate = true; invalidate(); }, [shapes, draft, stage, invalidate]);   // drawn rooms throw a shadow too
-  const ready = useReady(model.drawn, () => modelShown(url));
+  const ready = useReady(model.drawn, () => { modelShown(url); rigOf(stage)?.shown(); picturesMayCome(); onShown?.(); });
   const piecesOf = (unit: string) => [...model.pieces.keys()].filter((p) => shownAs(p) === unit && floorOrder(model.pieces.get(p)!.floorKey) <= rank);
   const shapesOf = (unit: string) => shapes.filter((s) => s.unitNumber === unit && floorOrder(s.floorKey) <= rank);
   const chosen = selected?.kind === 'unit' && !marks ? selected.unitNumber : null;
@@ -556,10 +568,11 @@ export function Building({ url, status, selected, cutawayAbove, hideShell, onPic
  *  At night (three/Night.tsx) the neighbours get lit windows, drawn by the shader.
  *  A quiet backdrop: never clickable, its colours pulled toward the page background (more in the dark Blueprint look)
  *  so the building stays the subject, and its far edges fade into the background with a fog that follows the camera. */
-export function SiteLayer({ url, bg }: { url: string; bg: string }) {
+export function SiteLayer({ url, bg, around }: { url: string; bg: string; around: THREE.Box3 }) {
   const scene = useModel(url);
   const invalidate = useThree((s) => s.invalidate);
-  useMemo(() => mergeStatic(scene), [scene]);
+  const stage = useThree((s) => s.scene);
+  useMemo(() => { mergeStatic(scene); growTrees(scene, around); }, [scene, around]);
   useLayoutEffect(() => {
     const toward = new THREE.Color(bg), dark = toward.getHSL({ h: 0, s: 0, l: 0 }).l < 0.3, k = dark ? 0.6 : 0.42, grey = new THREE.Color();
     scene.traverse((o) => {
@@ -570,17 +583,22 @@ export function SiteLayer({ url, bg }: { url: string; bg: string }) {
         if (!mat.color) continue;
         if (!mat.userData.builtColor) mat.userData.builtColor = mat.color.clone();   // as built, before any look
         const c = mat.color.copy(mat.userData.builtColor as THREE.Color), g = c.r * 0.3 + c.g * 0.55 + c.b * 0.15;
-        if (!dark) c.lerp(grey.setRGB(g, g, g), 0.45);   // quieter colours by day, so the building is the one with colour
-        c.lerp(toward, k);
+        const green = /^(leaves|grass|bark)$/.test(mat.name), painted = mat.name === 'marking';
+        if (!dark) c.lerp(grey.setRGB(g, g, g), green ? 0.12 : 0.45);   // quieter colours by day, so the building is the one with colour
+        c.lerp(toward, painted ? 0.1 : green ? k * 0.5 : k);
         receiveAir(mat);
-        if (/^context_/.test(mat.name)) patchLitWindows(mat, 'site');   // the neighbours: some windows lit at night
-        else if (!(m as THREE.InstancedMesh).isInstancedMesh) { patchGround(mat); m.castShadow = false; }   // streets, pavement, grass: open where the building has an underground floor
+        if (/^context_/.test(mat.name)) patchLitWindows(mat, 'site');   // the neighbours: windows, some of them lit at night
+        else if (!(m as THREE.InstancedMesh).isInstancedMesh) {   // streets, pavement, grass: open where the building has an underground floor
+          patchGround(mat); m.castShadow = false;
+          if (painted) { mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -2; }
+          else paved(mat, mat.name === 'paving' ? 'paving' : 'rough');
+        }
       }
     });
     invalidate();
   }, [scene, bg, invalidate]);
   useEffect(() => () => scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose()); } }), [scene]);
-  const ready = useReady(scene), stage = useThree((s) => s.scene);
+  const ready = useReady(scene);
   useLayoutEffect(() => {
     const rig = rigOf(stage);
     if (!ready || !rig) return;

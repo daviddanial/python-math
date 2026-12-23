@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Pass, canAddUp, isTouch } from './gpu';
 import { rigOf } from './light';
@@ -67,11 +67,6 @@ export function Picture({ night = false, walking = false }: { night?: boolean; w
   const refiner = useMemo(() => (canAddUp(gl) ? new Refiner(gl) : null), [gl]);
   const passes = isTouch() ? 8 : 16;
 
-  useLayoutEffect(() => {   // consistent filmic tone mapping so bright aluminium/white panels keep real texture detail without clipping
-    gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = night ? 1.0 : 0.92;
-    invalidate();
-  }, [gl, night, invalidate]);
   useEffect(() => {   // the glow round the lights is a download of its own, for the night only
     if (!night) return;
     let on = true;
